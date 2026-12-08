@@ -15371,9 +15371,9 @@ static void draw_(const p_draw *dw, const p_draw_idx *di) {
     int mgs1_probe = !strcmp(DM_GAME_ID, "0100C1301A9C2000") && mgs1_factor > 1 &&
         pr->sh[0] && !strncmp(pr->sh[0]->key, "cb8e86c8248a185a", 16) &&
         tw == 1536 && th == 1024 && S.has_vp && S.vp[0][0] == 0 && S.vp[0][1] == 0 &&
-        S.vp[0][2] == 320 && S.vp[0][3] == 256 && R.has_sc && !S.rast_discard &&
-        R.sc.x == 0 && R.sc.y == 0 && R.sc.w == 320 && R.sc.h == 256;
-    if (mgs1_probe) { static int noted; if (!noted) { noted = 1; MLOG("MGS1 raster probe: 320x256 -> %dx%d (sampling unchanged)", 320 * mgs1_factor, 256 * mgs1_factor); } }
+        (S.vp[0][2] == 320 || S.vp[0][2] == 256) && S.vp[0][3] == 256 && R.has_sc && !S.rast_discard &&
+        R.sc.x == 0 && R.sc.y == 0 && R.sc.w == S.vp[0][2] && R.sc.h == 256;
+    if (mgs1_probe) { static int noted; if (!noted) { noted = 1; MLOG("MGS1 raster probe: %dx256 -> %dx%d (sampling unchanged)", (int)S.vp[0][2], (int)S.vp[0][2] * mgs1_factor, 256 * mgs1_factor); } }
     { MTLViewport v = S.has_vp ? (MTLViewport){S.vp[0][0], S.vp[0][1], S.vp[0][2], S.vp[0][3], S.dr[0], S.dr[1]} : (MTLViewport){0, 0, tw, th, 0, 1};
       if (mgs1_probe) { v.width *= mgs1_factor; v.height *= mgs1_factor; }
       if (vp_origin_ll()) { v.originY += v.height; v.height = -v.height; }   // the viewport command's recording device origin
@@ -15475,7 +15475,7 @@ static void draw_(const p_draw *dw, const p_draw_idx *di) {
             const uint8_t *base = [(__bridge id<MTLBuffer>)mb contents];
             if (base) {
                 uint8_t quad[80]; memcpy(quad, base + mo, sizeof quad);
-                int match = 1;
+                int match = 1, match256 = 1;
                 for (int i = 0; i < 4; i++) {
                     float uv[2]; memcpy(uv, quad + i * 20 + 12, 8);
                     float u = (i & 1) ? 320.f / 1536.f : 0.f;
@@ -15490,13 +15490,16 @@ static void draw_(const p_draw *dw, const p_draw_idx *di) {
                         }
                     }
                     if (!(fabsf(uv[0] - u) < 0.00001f && fabsf(uv[1] - v) < 0.00001f)) match = 0;
+                    float u256 = (i & 1) ? 256.f / 1536.f : 0.f;
+                    float v256 = ((i & 2) ? 240.f : -16.f) / 1024.f;
+                    if (!(fabsf(uv[0] - u256) < 0.00001f && fabsf(uv[1] - v256) < 0.00001f)) match256 = 0;
                     uv[0] *= mgs1_factor; uv[1] *= mgs1_factor; memcpy(quad + i * 20 + 12, uv, 8);
                 }
-                if (match && !getenv("DM_MGS1_NO_COMPOSITOR_SCALE")) {
+                if ((match || match256) && !getenv("DM_MGS1_NO_COMPOSITOR_SCALE")) {
                     id<MTLBuffer> ab; arena_at at = arena_take(sizeof quad, &ab);
                     memcpy(at.cpu, quad, sizeof quad);
                     enc_r_vbuf(en, VB_SLOT(0), at.gpu);
-                    static int noted; if (!noted++) MLOG("MGS1 compositor probe: UV region 320x256 -> %dx%d", 320 * mgs1_factor, 256 * mgs1_factor);
+                    static int noted; if (!noted++) MLOG("MGS1 compositor probe: UV region %dx256 -> %dx%d", match ? 320 : 256, (match ? 320 : 256) * mgs1_factor, 256 * mgs1_factor);
                 }
             }
         }
