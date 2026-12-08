@@ -318,6 +318,19 @@ def ps_libraries(key, msl, full, bindings):
     What does not build is left out, and only that: a unit whose readable-tile version does not build is compiled again without it, one that does not build at all gives <key>_b from the
     plain source, each with a red line. A library a shader does not get is removed (a stale one of an earlier build), and the host draws without it. → what the reflection says of them.
     Raises CalledProcessError when the plain source does not compile"""
+    # MGS1 feedback samples must follow the runtime raster scale. Keep the
+    # original path as the default; specialize the same library on both Apple platforms.
+    if str(GAME.id).upper() == '0100C1301A9C2000' and key == 'ca0914e6db646d89':
+        pattern = r"select\((_311|_443|_457|_471|_485), float2\(0\.0\), isnan\(\1\)\)"
+        full, count = re.subn(pattern, lambda m: '(' + m.group(0) + ' * dm_mgs1_water_scale)', full)
+        if not count:
+            raise ValueError('MGS1 water shader sampling expressions changed')
+        full = 'constant float dm_mgs1_water_fc [[function_constant(200)]];\nconstant float dm_mgs1_water_scale = is_function_constant_defined(dm_mgs1_water_fc) ? dm_mgs1_water_fc : 1.0f;\n' + full
+        # The declarations need Metal's namespace and types in scope.
+        decl, rest = full.split('\n', 2)[:2], full.split('\n', 2)[2]
+        pos = rest.index('using namespace metal;') + len('using namespace metal;')
+        full = rest[:pos] + '\n' + '\n'.join(decl) + '\n' + rest[pos:]
+        open(msl, 'w').write(full)
     targets = [(t, d) for t, d in (('mac', out), ('ios', IOSOUT)) if d and t in TARGETS]
     def drop(*suffixes):
         for _, d in targets:
