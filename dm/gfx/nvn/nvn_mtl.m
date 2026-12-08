@@ -15371,7 +15371,7 @@ static void draw_(const p_draw *dw, const p_draw_idx *di) {
     int mgs1_probe = !strcmp(DM_GAME_ID, "0100C1301A9C2000") && mgs1_factor > 1 &&
         pr->sh[0] && !strncmp(pr->sh[0]->key, "cb8e86c8248a185a", 16) &&
         tw == 1536 && th == 1024 && S.has_vp && S.vp[0][0] == 0 && S.vp[0][1] == 0 &&
-        (S.vp[0][2] == 320 || S.vp[0][2] == 256 || S.vp[0][2] == 384) &&
+        (S.vp[0][2] == 320 || S.vp[0][2] == 256 || (S.vp[0][2] == 384 && getenv("DM_MGS1_SCALE_384"))) &&
         S.vp[0][3] == 256 && R.has_sc && !S.rast_discard &&
         R.sc.x >= 0 && R.sc.y >= 0 && R.sc.w > 0 && R.sc.h > 0 &&
         (long)R.sc.x + R.sc.w <= S.vp[0][2] &&
