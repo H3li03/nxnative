@@ -541,7 +541,8 @@ struct MacTalGearHome: View {
                         Text("SELECT YOUR GAME").font(.system(.headline, design: .monospaced))
                             .foregroundStyle(.secondary)
                     }.frame(maxWidth: .infinity).padding(20).modifier(BuilderGlass())
-                    ForEach(games, id: \.key) { game in
+                    ForEach(games.indices, id: \.self) { i in
+                        let game = games[i]
                         Button {
                             if game.key == "mgs1" || game.key == "mgs4" {
                                 selected = game.key
