@@ -614,6 +614,21 @@ int nvn_flushed(const void *p, uint64_t n) {   // whether the CPU flushed any of
     pthread_mutex_unlock(&g_fl_mu);
     return r;
 }
+// Opt-in MGS2 diagnostics only; never change guest texture storage or commands.
+static int mgs2_render_trace(void) {
+    const char *e = getenv("DM_MGS2_RENDER_TRACE");
+    const char *p = getenv("DM_PROGRAM");
+    return e && !strcmp(e, "1") &&
+        (!strcmp(DM_GAME_ID, "0100A4301AA0C001") ||
+         (!strcmp(DM_GAME_ID, "0100A4301AA0C000") && p && !strcmp(p, "1")));
+}
+static void mgs2_trace_texture(const char *kind, const tex_t *o, int packaged) {
+    if (!o) return;
+    LOG("[MGS2-RT] %s ser=%llu %ux%ux%u fmt=%#x flags=%#x samples=%d levels=%u pool=%p off=%#llx size=%#llx packaged=%d",
+        kind, (unsigned long long)o->serial, o->d.width, o->d.height, o->d.depth,
+        o->d.format, o->d.flags, o->d.samples, o->d.levels, (void *)o->pool,
+        (unsigned long long)o->off, (unsigned long long)o->L.size, packaged);
+}
 NVN(nvnTextureInitialize, NVNboolean, NVNtexture *t, const NVNtextureBuilder *b) {
     const tex_builder_t *s = (const tex_builder_t *)b; tex_t *o = TX(t);
     // Re-initializing a texture object that is still live (without a Finalize first): release the host texture of the old serial first. SMBW re-initializes its transient render targets on the same object every frame and never Finalizes them;
@@ -626,6 +641,7 @@ NVN(nvnTextureInitialize, NVNboolean, NVNtexture *t, const NVNtextureBuilder *b)
     if (s->pool) vpool_taken(s->pool);
     o->mem = s->pool && s->pool->mem ? s->pool->mem + s->off : NULL;
     o->serial = nvn_new_serial(); mtl_tex_init(o);
+    if (mgs2_render_trace()) { static _Atomic unsigned count; if (atomic_fetch_add(&count, 1) < 4096) mgs2_trace_texture("init", o, s->pkg_data != NULL); }
     {   // DM_NVN_TEXINFO=WxH also logs every texture of that size as it is initialized (render targets included): which ones share storage, and how their descriptions differ
         static int ti = -1; static uint32_t tw, th;
         if (ti < 0) { const char *e = getenv("DM_NVN_TEXINFO"); ti = e && sscanf(e, "%ux%u", &tw, &th) == 2; }
@@ -1460,6 +1476,13 @@ static const tex_t *tex_snap(void *rec_, size_t off, int k, const NVNtexture *t,
 NVN(nvnCommandBufferSetRenderTargets, void, NVNcommandBuffer *c, int n, const NVNtexture *const *ct, const NVNtextureView *const *cv,
     const NVNtexture *dt, const NVNtextureView *dv) {
     if (n < 0 || n > 8) { LOG("[RED] SetRenderTargets count %d", n); n = n < 0 ? 0 : 8; }
+    if (mgs2_render_trace()) {
+        static _Atomic unsigned count;
+        if (atomic_fetch_add(&count, 1) < 2048) {
+            for (int i = 0; ct && i < n; i++) if (ct[i]) mgs2_trace_texture("color", CTX(ct[i]), -1);
+            if (dt) mgs2_trace_texture("depth", CTX(dt), -1);
+        }
+    }
     p_set_rt *r = REC_SNAP(c, OP_SET_RT, p_set_rt, n + 1); r->n = n;
     for (int i = 0; i < n; i++) { r->color[i] = ct ? tex_snap(r, SNAP_OFF(p_set_rt), i, ct[i], (uint64_t)__builtin_return_address(0)) : NULL; copy_view(&r->cview[i], &r->has_cview[i], cv ? cv[i] : NULL); }
     r->depth = tex_snap(r, SNAP_OFF(p_set_rt), n, dt, (uint64_t)__builtin_return_address(0)); copy_view(&r->dview, &r->has_dview, dv);
@@ -1491,12 +1514,14 @@ static int slots_bound(const char *what, int st, int first, int n, int slots) {
 }
 NVN(nvnCommandBufferSetViewports, void, NVNcommandBuffer *c, int first, int n, const float *v) {
     if (slots_fit(0, first, n, 16) != n) { LOG("[RED] SetViewports first=%d n=%d", first, n); return; }
+    if (mgs2_render_trace() && n > 0) { static _Atomic unsigned count; if (atomic_fetch_add(&count, 1) < 2048) LOG("[MGS2-RT] viewport first=%d n=%d xywh=%g,%g,%g,%g", first, n, v[0], v[1], v[2], v[3]); }
     if (g_rec_compact && first >= 0) { uint8_t *q = crec(c, OPC_VIEWPORTS, (uint32_t)first | (uint32_t)n << 8 | (uint32_t)(((dev_t_ *)CB(c)->dev)->origin + 1) << 16, 16 * (size_t)n); memcpy(q, v, 16 * (size_t)n); return; }
     p_viewports *r = REC(c, OP_VIEWPORTS, p_viewports); r->first = first; r->n = n;
     for (int i = 0; i < n; i++) memcpy(r->v[i], v + 4 * i, 16);
     r->origin = ((dev_t_ *)CB(c)->dev)->origin + 1;
 }
 NVN(nvnCommandBufferSetScissor, void, NVNcommandBuffer *c, int x, int y, int w, int h) {
+    if (mgs2_render_trace()) { static _Atomic unsigned count; if (atomic_fetch_add(&count, 1) < 2048) LOG("[MGS2-RT] scissor xywh=%d,%d,%d,%d", x, y, w, h); }
     if (g_rec_compact && (unsigned)x < 0x10000 && (unsigned)y < 0x10000 && (unsigned)w < 0x10000 && (unsigned)h < 0x10000) {
         uint16_t v[4] = {(uint16_t)x, (uint16_t)y, (uint16_t)w, (uint16_t)h}; memcpy(crec(c, OPC_SCISSOR, 0, 8), v, 8); return;
     }
