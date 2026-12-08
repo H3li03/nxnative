@@ -1,0 +1,24 @@
+name: MacTal Gear Builder 1.0
+
+on:
+  push:
+    branches:
+      - mactal-gear-builder-1.0
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-builder:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and package Apple Silicon app
+        run: bash tools/mactal-gear-builder/build.sh
+      - name: Upload MacTal Gear Builder
+        uses: actions/upload-artifact@v4
+        with:
+          name: MacTal-Gear-Builder-v1.0-arm64
+          path: tools/mactal-gear-builder/dist/MacTal-Gear-Builder-v1.0-arm64.zip
+          if-no-files-found: error
