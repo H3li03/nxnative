@@ -15447,7 +15447,15 @@ static void draw_(const p_draw *dw, const p_draw_idx *di) {
         uint64_t hash = 1469598103934665603ULL;
         for (const unsigned char *p = (const unsigned char *)desc; *p; ++p) { hash ^= *p; hash *= 1099511628211ULL; }
         unsigned j = 0; while (j < used && seen[j] != hash) ++j;
-        if (j == used && used < 2048) { seen[used++] = hash; MLOG("MGS1 trace: %s", desc); }
+        if (j == used && used < 2048) {
+            seen[used++] = hash;
+            const char *trace_path = getenv("DM_MGS1_TRACE_FILE");
+            if (trace_path && *trace_path) {
+                FILE *trace = fopen(trace_path, "a");
+                if (trace) { fprintf(trace, "MGS1 trace: %s\n", desc); fclose(trace); }
+            }
+            MLOG("MGS1 trace: %s", desc);
+        }
     }
     // MGS1 experimental compositor: copy the verified four-vertex quad into the submission arena.
     // Never edit guest memory; native vertex bindings are restored by bind_vbufs on the next draw.
