@@ -15372,7 +15372,9 @@ static void draw_(const p_draw *dw, const p_draw_idx *di) {
         pr->sh[0] && !strncmp(pr->sh[0]->key, "cb8e86c8248a185a", 16) &&
         tw == 1536 && th == 1024 && S.has_vp && S.vp[0][0] == 0 && S.vp[0][1] == 0 &&
         (S.vp[0][2] == 320 || S.vp[0][2] == 256) && S.vp[0][3] == 256 && R.has_sc && !S.rast_discard &&
-        R.sc.x == 0 && R.sc.y == 0 && R.sc.w == S.vp[0][2] && R.sc.h == 256;
+        ((R.sc.x == 0 && R.sc.y == 0 && R.sc.w == S.vp[0][2] && R.sc.h == 256) ||
+         (S.vp[0][2] == 320 && R.sc.x == 235 && R.sc.y == 16 && R.sc.w == 69 && R.sc.h == 52 &&
+          pr->sh[1] && !strcmp(pr->sh[1]->key, "a0eb2a2905cb408a_b")));
     // Diagnostic only: suppress one suspected feedback shader at a time.
     const char *mgs1_skip_fs = getenv("DM_MGS1_SKIP_FS");
     if (mgs1_probe && mgs1_skip_fs && pr->sh[1] &&
@@ -15394,7 +15396,7 @@ static void draw_(const p_draw *dw, const p_draw_idx *di) {
         if (x1 <= x0 || y1 <= y0) { PD("Z %llu draw skipped: empty scissor (%d,%d %dx%d, target %lux%lu)", g_stat_pass, R.sc.x, R.sc.y, R.sc.w, R.sc.h, (unsigned long)tw, (unsigned long)th); return; }
         sc = (MTLScissorRect){(NSUInteger)x0, (NSUInteger)y0, (NSUInteger)(x1 - x0), (NSUInteger)(y1 - y0)};
     }
-    if (mgs1_probe) { sc.width *= mgs1_factor; sc.height *= mgs1_factor; }
+    if (mgs1_probe) { sc.x *= mgs1_factor; sc.y *= mgs1_factor; sc.width *= mgs1_factor; sc.height *= mgs1_factor; }
     if (!(g_ed.ok & ED_SC) || memcmp(&g_ed.sc, &sc, sizeof sc)) { enc_r_scissor(en, sc); g_ed.sc = sc; g_ed.ok |= ED_SC; }
     if (S.poly.cull == NVN_FACE_FRONT_AND_BACK && !S.rast_discard && !g_wl.on) { PD("Z %llu draw skipped: both faces culled", g_stat_pass); return; }
     { int cu = g_wl.on ? MTLCullModeNone : S.poly.cull == NVN_FACE_FRONT ? MTLCullModeFront : S.poly.cull == NVN_FACE_BACK ? MTLCullModeBack : MTLCullModeNone;   // a line has no faces: its quads are never culled
