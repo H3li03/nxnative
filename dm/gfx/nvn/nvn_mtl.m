@@ -15429,6 +15429,26 @@ static void draw_(const p_draw *dw, const p_draw_idx *di) {
         PD("M %llu binding the draw's arguments ended the render pass (texture upgrade); encoded again", g_stat_pass);
         again = 1; draw(dw, di); again = 0; return;
     }
+    // Opt-in diagnostic: record distinct draw configurations, including unscaled passes.
+    if (!strcmp(DM_GAME_ID, "0100C1301A9C2000") && getenv("DM_MGS1_TRACE")) {
+        static uint64_t seen[2048]; static unsigned used;
+        int texid = (int)(bound_tex(1, 0) & 0xfffff);
+        unsigned texw = 0, texh = 0;
+        if (texid > 0 && texid < g_ntreg && g_treg[texid].ok) {
+            texw = g_treg[texid].t.d.width; texh = g_treg[texid].t.d.height;
+        }
+        char desc[512];
+        snprintf(desc, sizeof desc, "target=%lux%lu VS=%s FS=%s vp=%.0f,%.0f %.0fx%.0f sc=%d,%d %dx%d tex0=%ux%u raster=%d prim=%d count=%u",
+            (unsigned long)tw, (unsigned long)th,
+            pr->sh[0] ? pr->sh[0]->key : "-", pr->sh[1] ? pr->sh[1]->key : "-",
+            (double)S.vp[0][0], (double)S.vp[0][1], (double)S.vp[0][2], (double)S.vp[0][3],
+            (int)R.sc.x, (int)R.sc.y, (int)R.sc.w, (int)R.sc.h, texw, texh, mgs1_probe,
+            dw ? (int)dw->prim : -1, dw ? (unsigned)dw->count : 0);
+        uint64_t hash = 1469598103934665603ULL;
+        for (const unsigned char *p = (const unsigned char *)desc; *p; ++p) { hash ^= *p; hash *= 1099511628211ULL; }
+        unsigned j = 0; while (j < used && seen[j] != hash) ++j;
+        if (j == used && used < 2048) { seen[used++] = hash; MLOG("MGS1 trace: %s", desc); }
+    }
     // MGS1 experimental compositor: copy the verified four-vertex quad into the submission arena.
     // Never edit guest memory; native vertex bindings are restored by bind_vbufs on the next draw.
     if (!cur_pull && !strcmp(DM_GAME_ID, "0100C1301A9C2000") && mgs1_factor > 1 &&
