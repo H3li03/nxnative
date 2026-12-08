@@ -176,10 +176,33 @@ def _frame_rate(ctx):
     code.finish(0x36450, 0x36454, 'MGS2 experimental native render rate: retain original logic-rate selection')
 
 
+def _temporary_heap(ctx, site, original, expanded):
+    # The 4K readback/initialization scratch buffer can exceed the stock 36 MiB.
+    # Increase the parent by the same amount, preserving its other capacity.
+    code = _Stub(ctx)
+    code.save()
+    code.emit(ADRP(16, code.start + 4 * len(code.words), ctx.state))
+    code.emit(0xB9410611)  # ldr w17,[x16,#0x104]
+    code.emit(0xB9410210)  # ldr w16,[x16,#0x100]
+    code.emit(0x5100000F | (3840 << 10) | (16 << 5))
+    code.branch('original', 15, nonzero=True)
+    code.emit(0x5100000F | (2160 << 10) | (17 << 5))
+    code.branch('original', 15, nonzero=True)
+    code.emit(expanded)
+    code.branch('restore')
+    code.label('original')
+    code.emit(original)
+    code.label('restore')
+    code.restore()
+    code.finish(site, site + 4, 'MGS2 experimental 4K temporary heap capacity')
+
+
 def graphics(ctx):
     # Check every hook and the allocation consumer before emitting any change.
     # A same-ID executable with different instructions fails the build explicitly.
     for site, original in (
+        (0x35630, '15f0aa52'),  # parent heap: 1400 MiB
+        (0x35650, '1548a052'),  # temporary heap: 36 MiB
         (0x9BDAC, '68024139'),
         (0x4A3D8, '03a08052045a8052'),
         (0x15270, '0894a852'),
@@ -198,6 +221,8 @@ def graphics(ctx):
                   'ea2e7f292809088b090940b9081140b9200dca1a010dcb1a'),
     ):
         ctx.site(site, original)
+    _temporary_heap(ctx, 0x35630, 0x52aaf015, 0x52aba815)
+    _temporary_heap(ctx, 0x35650, 0x52a04815, 0x52a10015)
     _mode_record(ctx)
     _window_crop(ctx)
     _normalization(ctx, 0x15270, 0x52A89408)
