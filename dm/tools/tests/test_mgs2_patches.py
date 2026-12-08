@@ -30,6 +30,8 @@ spec.loader.exec_module(patch)
 
 # Independent fixtures, rather than obtaining expected instructions from the stub.
 ORIGINALS = {
+    0x35630: bytes.fromhex('15f0aa52'),
+    0x35650: bytes.fromhex('1548a052'),
     0x9BDAC: bytes.fromhex('68024139'),
     0x4A3D8: bytes.fromhex('03a08052045a8052'),
     0x15270: bytes.fromhex('0894a852'),
@@ -49,7 +51,8 @@ ORIGINALS = {
     0xA868: bytes.fromhex('a80240f90a710191090141390b110191087540b93f01007169018a9a'
                          'ea2e7f292809088b090940b9081140b9200dca1a010dcb1a'),
 }
-HOOKS = {0x9BDAC: 0x9BDB0, 0x4A3D8: 0x4A3E0,
+HOOKS = {0x35630: 0x35634, 0x35650: 0x35654,
+         0x9BDAC: 0x9BDB0, 0x4A3D8: 0x4A3E0,
          0x15270: 0x15274, 0x152AC: 0x152B0, 0x152D8: 0x152DC, 0x36450: 0x36454}
 NATIVE_TIMING = {
     # Select one or two presentation intervals for the requested native mode.
@@ -109,7 +112,7 @@ class Gate(unittest.TestCase):
                 self.assertEqual(ctx.writes, {})
                 self.assertEqual(ctx.capabilities, set())
 
-    def test_success_emits_exactly_the_six_graphics_hooks(self):
+    def test_success_emits_exactly_the_eight_graphics_hooks(self):
         ctx = Context()
         patch.graphics(ctx)
         self.assertEqual(set(ctx.writes), set(HOOKS))
@@ -182,6 +185,17 @@ class Instructions(unittest.TestCase):
         finally:
             self.u.hook_del(stop)
         self.assertEqual(self.u.reg_read(arm.UC_ARM64_REG_PC), target)
+
+    def test_temporary_heap_only_expands_for_4k(self):
+        for dimensions in LARGER + FALLBACK:
+            for site, original, expanded in ((0x35630, 0x57800000, 0x5D400000),
+                                             (0x35650, 0x02400000, 0x08000000)):
+                with self.subTest(dimensions=dimensions, site=hex(site)):
+                    self.prepare(dimensions)
+                    before = self.snapshot()
+                    before[arm.UC_ARM64_REG_X21] = expanded if dimensions == (3840, 2160) else original
+                    self.execute(site, HOOKS[site])
+                    self.assertEqual(self.snapshot(), before)
 
     def test_mode_records_and_every_other_register(self):
         for dimensions in LARGER + FALLBACK:
