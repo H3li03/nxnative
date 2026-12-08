@@ -15,6 +15,7 @@ settings = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(settings)
 
 BOTW, WONDER = '01007EF00011E000', '010015100B514000'
+MGS2_MENU, MGS2_GAME = '0100A4301AA0C000', '0100A4301AA0C001'
 PERFORMANCE_NVN = ['DM_PRESENT_SNAP', 'DM_PSO_MTL4', 'DM_PSO_PREBUILD', 'DM_NVN_ENC_THREAD', 'DM_FPS_HOLD', 'DM_METAL_HUD']
 
 
@@ -30,7 +31,83 @@ def rows_with_languages(listed):   # the settings rows, by variable, of a game w
         return {s['env']: s for s in settings.build(BOTW, tmp, Path(tmp) / 'control.nacp')['settings']}
 
 
+def mgs2_rows(gid, platform='mac', own='', child=None, child_id=MGS2_GAME, child_index='1'):
+    with tempfile.TemporaryDirectory() as tmp, patch.object(settings.nacp, 'languages', return_value=['en-US']), \
+            patch.dict(os.environ, {'GFXAPI': 'nvn', 'SETTINGS_PLATFORM': platform, 'PROGRAMS_TSV': ''}):
+        root = Path(tmp)
+        (root / 'main.fixups.tsv').write_text(own, encoding='utf-8')
+        if child is not None:
+            other = root / 'gameplay'; other.mkdir()
+            (other / 'main.fixups.tsv').write_text(child, encoding='utf-8')
+            manifest = root / 'programs.tsv'
+            manifest.write_text(f'{child_index}\t{child_id}\t{other}\tromfs\tshaders\tnvn\n', encoding='utf-8')
+            os.environ['PROGRAMS_TSV'] = str(manifest)
+        return {s['env']: s for s in settings.build(gid, root, root / 'control.nacp')['settings']}
+
+
 class LauncherSettingsTests(unittest.TestCase):
+    def test_mgs2_internal_resolution_requires_the_gameplay_capability(self):
+        for platform in ('mac', 'ios'):
+            with self.subTest(platform=platform):
+                rows = mgs2_rows(MGS2_GAME, platform, own='# MGS2_GRAPHICS\t1\n')
+                resolution = rows['DM_MGS2_RESOLUTION']
+                self.assertEqual(resolution['default'], '720')
+                self.assertEqual([o[0] for o in resolution['options']], ['720', '1080', '1440', '2160'])
+                self.assertIn('Experimental', resolution['note'])
+                self.assertEqual(rows['DM_MGS2_ANISOTROPY']['default'], 'original')
+                self.assertEqual([o[0] for o in rows['DM_MGS2_ANISOTROPY']['options']], ['original', '1', '2', '4', '8', '16'])
+                self.assertEqual('DM_MGS2_VSYNC' in rows, platform == 'mac')
+                self.assertNotIn('DM_FPS_TARGET', rows)   # this capability does not claim simulation timing has been corrected
+                self.assertNotIn('DM_MGS2_RENDER_FPS', rows)   # the graphics and render-cadence hooks are separate capabilities
+                self.assertNotIn('DM_RENDER_SCALE', rows)   # the resolution selector owns this game's graphics state
+                self.assertIn('DM_PRESENT_UPSCALE', rows)
+
+    def test_mgs2_native_render_rates_require_the_frame_rate_capability(self):
+        for platform in ('mac', 'ios'):
+            with self.subTest(platform=platform):
+                rows = mgs2_rows(MGS2_GAME, platform, own='# MGS2_FRAME_RATE\t1\n')
+                rate = rows['DM_MGS2_RENDER_FPS']
+                self.assertEqual(rate['default'], 'original')
+                self.assertEqual(rate['label'], 'Render frame rate')
+                self.assertEqual(rate['options'], [['original', 'Original (per scene)'], ['30', '30 fps'], ['60', '60 fps gameplay']])
+                self.assertIn('Experimental', rate['note'])
+                self.assertIn('30 fps stay at 30', rate['note'])
+                self.assertNotIn('DM_MGS2_RESOLUTION', rows)
+                self.assertNotIn('DM_FPS_TARGET', rows)
+
+    def test_mgs2_bundle_launches_with_the_packed_gameplay_settings(self):
+        for platform in ('mac', 'ios'):
+            with self.subTest(platform=platform):
+                rows = mgs2_rows(MGS2_MENU, platform, child='# MGS2_GRAPHICS\t1\n# MGS2_FRAME_RATE\t1\n')
+                self.assertIn('DM_MGS2_RESOLUTION', rows)
+                self.assertIn('DM_MGS2_RENDER_FPS', rows)
+                self.assertIn('DM_MGS2_ANISOTROPY', rows)
+                self.assertEqual('DM_MGS2_VSYNC' in rows, platform == 'mac')
+                self.assertFalse(any(k.startswith('DM_MGS4_') for k in rows))
+
+    def test_mgs2_menu_does_not_infer_patches_from_the_title_or_unpacked_children(self):
+        self.assertFalse(any(k.startswith('DM_MGS2_') for k in mgs2_rows(MGS2_MENU)))
+        self.assertNotIn('DM_MGS2_RESOLUTION', mgs2_rows(MGS2_MENU, own='# MGS2_GRAPHICS\t1\n'))
+        self.assertNotIn('DM_MGS2_RENDER_FPS', mgs2_rows(MGS2_MENU, own='# MGS2_FRAME_RATE\t1\n'))
+        for kwargs in ({'child_id': WONDER}, {'child_index': '2'}):
+            with self.subTest(kwargs=kwargs):
+                rows = mgs2_rows(MGS2_MENU, child='# MGS2_GRAPHICS\t1\n# MGS2_FRAME_RATE\t1\n', **kwargs)
+                self.assertFalse(any(k.startswith('DM_MGS2_') for k in rows))
+
+    def test_mgs2_unknown_build_keeps_sampler_options_but_hides_uninstalled_patches(self):
+        for gid, kwargs in ((MGS2_GAME, {'own': '# BUILD_ID\tunknown\n'}), (MGS2_MENU, {'child': '# BUILD_ID\tunknown\n'})):
+            with self.subTest(game=gid):
+                rows = mgs2_rows(gid, **kwargs)
+                self.assertNotIn('DM_MGS2_RESOLUTION', rows)
+                self.assertNotIn('DM_MGS2_RENDER_FPS', rows)
+                self.assertIn('DM_MGS2_ANISOTROPY', rows)
+                self.assertIn('DM_MGS2_VSYNC', rows)
+
+    def test_mgs2_options_do_not_leak_into_other_games(self):
+        for gid in (BOTW, WONDER, '010049900F546000'):
+            with self.subTest(game=gid):
+                self.assertFalse(any(k.startswith('DM_MGS2_') for k in build(gid, 'nvn', 'mac')))
+
     def test_game_language_row_offers_the_games_own_or_every_language_when_unknown(self):
         self.assertNotIn('DM_LANG', rows_with_languages(['ja']))   # one language: nothing to pick
         s = rows_with_languages(['en-US', 'ja'])['DM_LANG']

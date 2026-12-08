@@ -9,6 +9,7 @@
 #             <ios>|<mac> selects the platform's default before resolving a profile macro or build variable
 #   shown     always; DM_GAME_<NAME>!=<value> or ==<value>; fixups:<KEY>: main's rewriter table has that key (a stub in the game's build, patch_nso.py); languages>1 (more than one to pick, so also when the control data lists none); gfxapi:<API>: the packer's GFXAPI;
 #             platform:<ios | mac>: the app's platform (SETTINGS_PLATFORM, ios when unset), for a switch only that platform's front end reads
+#             program:<profile>: this program or a declared child actually packed in PROGRAMS_TSV; program-fixups:<profile>:<KEY>: that program's rewriter capability; & joins conditions
 #   section   Game, Controls or Performance: a heading on the single settings screen. Rows appear in table order within each section
 #             Reset to tested defaults clears all launcher choices; values fixed by an env file stay
 #   label, note  the setting's name and the line under it (may be empty; only for a setting with a cost: latency, memory, heat)
@@ -37,6 +38,11 @@ DM_PSO_PREBUILD	toggle	-	1	gfxapi:nvn	Performance	Pipeline prebuild	The first st
 DM_NVN_ENC_THREAD	toggle	-	1|DM_GAME_ENC_THREAD	gfxapi:nvn	Performance	Encode thread
 DM_FPS_HOLD	toggle	on/off	DM_GAME_FPS_HOLD	DM_GAME_FPS_TARGET!=0	Performance	Hold frames when late
 DM_METAL_HUD	toggle	-	0	always	Performance	Performance HUD
+
+DM_MGS2_RESOLUTION	choice	720=1280x720 (Original),1080=1920x1080,1440=2560x1440,2160=3840x2160	720	program-fixups:0100A4301AA0C001:MGS2_GRAPHICS	Display & Frame Rate	Internal resolution	Experimental native rendering. Higher resolutions use more GPU time and memory; gameplay and effects still need validation.	level=basic
+DM_MGS2_RENDER_FPS	choice	original=Original (per scene),30=30 fps,60=60 fps gameplay	original	program-fixups:0100A4301AA0C001:MGS2_FRAME_RATE	Display & Frame Rate	Render frame rate	Experimental native render cadence. The engine's simulation mode is preserved; sequences requiring 30 fps stay at 30. Gameplay timing and effects still need validation.	level=basic
+DM_MGS2_VSYNC	toggle	-	1	program:0100A4301AA0C001&platform:mac	Display & Frame Rate	VSync	Synchronizes display presentation. The game's own frame rate and simulation timing are preserved.	level=basic
+DM_MGS2_ANISOTROPY	choice	original=Game Default,1=1x,2=2x,4=4x,8=8x,16=16x	original	program:0100A4301AA0C001	Graphics Quality	Anisotropic filtering	Filters eligible mipmapped color textures. Game assets, nearest-filtered surfaces and single-level textures retain their original detail.	level=basic
 
 DM_MGS4_RESOLUTION	choice	1080=1920x1080,1440=2560x1440,2160=3840x2160	1080	mgs4:apple	Display & Frame Rate	Rendering resolution	Native rendering and swap chain resolution. Higher resolutions use more GPU memory.	level=basic
 DM_MGS4_CUSTOM_FPS	choice	30=30 fps,60=60 fps,120=120 fps,144=144 fps,0=Unlocked	60	mgs4:apple	Display & Frame Rate	Frame rate limit	Experimental engine timing limiter with cinematic tick correction. At high FPS performance and temperatures vary.	level=basic

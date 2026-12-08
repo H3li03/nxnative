@@ -2,7 +2,8 @@
 # The iOS launcher's settings for one game, from settings.tsv (its header describes the columns): the rows whose condition holds for the game, with the game's defaults, as JSON.
 # build_ipa.sh writes it into the app as dm/launcher.json; Launcher.swift draws the screen from it (an app without the file starts the game at once).
 # Usage: settings.py <game id> <rewritten modules dir> <control.nacp> <out.json>   (DM_GAMES_DIR finds provisional profiles, as in game.py; build:<VAR> defaults come from the environment;
-#   GFXAPI is the packer's graphics API, SETTINGS_PLATFORM the app's platform: ios (default) or mac, whose launcher is the Mac front end)
+#   GFXAPI is the packer's graphics API, SETTINGS_PLATFORM the app's platform: ios (default) or mac, whose launcher is the Mac front end;
+#   PROGRAMS_TSV lists the other programs actually packed, so the first program's launcher can offer their supported settings)
 import json, os, re, sys
 from pathlib import Path
 
@@ -56,6 +57,25 @@ def fixups_keys(path):   # '# KEY<TAB>value' header rows of a rewriter table, as
     return {m[1]: m[2].strip() for m in re.finditer(r'^# (\w+)\t(.*)$', path.read_text(encoding='utf-8'), re.M)}
 
 
+def program_fixups(g, keys):
+    """The current program and its packed children, keyed by profile ID. Only a declared index/profile pair from PROGRAMS_TSV counts;
+    a profile listing a child alone is not proof the package includes it or that its rewriter installed a particular capability."""
+    out = {g.id.upper(): keys}
+    manifest = os.environ.get('PROGRAMS_TSV', '')
+    if not manifest or not g.get('programs', ''): return out
+    declared = {str(n): gid.upper() for n, gid in g.pairs('programs')}
+    for line in Path(manifest).read_text(encoding='utf-8').splitlines():
+        if not line.strip() or line.startswith('#'): continue
+        row = line.split('\t')
+        if len(row) < 3: sys.exit(f'{manifest}: a program row needs index, profile and rewritten modules')
+        index, gid, patched = row[:3]
+        gid = gid.upper()
+        if declared.get(index) != gid: continue
+        path = Path(patched) / 'main.fixups.tsv'
+        if path.is_file(): out[gid] = fixups_keys(path)
+    return out
+
+
 UNKNOWN_LANGUAGES = 'This game\'s files do not list its languages, so some of these may not be in the game. It may then show another one.'
 
 
@@ -65,6 +85,7 @@ def build(gid, patched, control):
     g = game.load(gid)
     macros = dict(re.findall(r'^#define (DM_GAME_\w+) (.*)$', game.header_one(g), re.M))   # the host's own defaults, as it is compiled for this game
     keys = fixups_keys(Path(patched) / 'main.fixups.tsv')
+    programs = program_fixups(g, keys)
     have = nacp.languages(control)
     langs = [(c, n) for c, n in nacp.LANGUAGES if not have or c in have]   # no list (a dump or a NUP has no control data, none of its packages may): any language may be the game's, as DM_LANG and the NSP script's check take it
 
@@ -73,6 +94,7 @@ def build(gid, patched, control):
         return macros[name].strip('"')
 
     def shown(cond, n):
+        if '&' in cond: return all(shown(c, n) for c in cond.split('&'))
         if cond == 'always': return True
         if cond == 'mgs4:apple':
             return (
@@ -81,6 +103,11 @@ def build(gid, patched, control):
             )
 
         if cond == 'languages>1': return len(langs) > 1
+        if cond.startswith('program:'): return cond[8:].upper() in programs
+        if cond.startswith('program-fixups:'):
+            gid, sep, key = cond[15:].partition(':')
+            if not sep or not gid or not key: sys.exit(f'settings.tsv:{n}: program-fixups is <profile>:<KEY>: {cond}')
+            return key in programs.get(gid.upper(), {})
         if cond.startswith('fixups:'): return cond[7:] in keys
         if cond.startswith('gfxapi:'): return os.environ.get('GFXAPI', '') == cond[7:]
         if cond.startswith('platform:'): return platform == cond[9:]

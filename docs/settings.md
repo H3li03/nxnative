@@ -4,6 +4,7 @@ The screen before the game starts shows the settings the game supports. A settin
 
 - [Tested defaults](#tested-defaults)
 - [Game](#game): [Frame rate](#frame-rate), [Render scale](#render-scale), [Console mode](#console-mode), [Upscaling](#upscaling), [Game's upscaler](#games-upscaler), [Game language](#game-language), [Picture](#picture), [Frame-rate counter](#frame-rate-counter)
+- [Metal Gear Solid 2](#metal-gear-solid-2): internal resolution, texture filtering and presentation
 - [Controls](#controls): [Touch feedback](#touch-feedback), [Game rumble](#game-rumble), [Rumble strength](#rumble-strength), [Rumble cutoff](#rumble-cutoff), [Press a button to join](#press-a-button-to-join)
 - [Performance](#performance): [Frame buffering](#frame-buffering), [Metal 4 pipelines](#metal-4-pipelines), [Pipeline prebuild](#pipeline-prebuild), [Encode thread](#encode-thread), [Hold frames when late](#hold-frames-when-late), [Performance HUD](#performance-hud), [Reset to tested defaults](#reset-to-tested-defaults)
 - [The Mac settings window](#the-mac-settings-window): [Display mode](#display-mode)
@@ -92,6 +93,23 @@ Games whose profile supports it (Breath of the Wild, Animal Crossing: New Horizo
 ### Frame-rate counter
 
 Shows the frames per second at the top left.
+
+## Metal Gear Solid 2
+
+The MGS2 bundle contains the Konami menu and a separate gameplay program. Its launcher offers the gameplay settings before the menu starts, and preserves them when the game starts. A standalone gameplay build offers the same settings. Internal resolution and render frame rate appear only when the packed gameplay executable carries their respective `MGS2_GRAPHICS` and `MGS2_FRAME_RATE` patch capabilities. A different or unpatched build keeps its original resolution and cadence.
+
+| Setting | Options | Default | Effect |
+|---|---|---|---|
+| Internal resolution | 1280×720, 1920×1080, 2560×1440, 3840×2160 | 1280×720 | Changes the engine's render dimensions before its render-target allocations. Higher modes are experimental and still need gameplay and effects validation on the device. |
+| Render frame rate | Original (per scene), 30 fps, 60 fps gameplay | Original (per scene) | Selects the engine's native render cadence while preserving its simulation mode. The 60 fps choice keeps sequences requiring 30 fps at 30. Both overrides are experimental and need device validation. |
+| Anisotropic filtering | Game Default, 1×, 2×, 4×, 8×, 16× | Game Default | Overrides eligible mipmapped color samplers, improving detail on oblique surfaces. It preserves nearest filtering and depth-comparison samplers. |
+| VSync (Mac) | On, Off | On | Controls display synchronization while preserving the game's own frame cadence and simulation timing. |
+
+The existing **Upscaling**, **Frame buffering**, **Metal 4 pipelines**, **Pipeline prebuild**, **Encode thread** and **Performance HUD** controls remain available. Upscaling controls how the finished frame reaches the display; it is separate from internal rendering resolution. Higher resolution and filtering levels require more GPU time and memory, so 4K does not guarantee a particular frame rate.
+
+The render-frame-rate patch changes the engine's own rendering-rate argument, which distinguishes 60 simulation updates with 60 rendered frames from 60 simulation updates with 30 rendered frames. It preserves the separate simulation argument and the original frame-skip logic. It does not implement a simulation-timing correction for 120, 144 or unlocked FPS, so those rates are not offered as working modes. The graphics controls also do not add texture packs, geometry-detail presets or effect switches that the engine does not expose.
+
+For `env.txt` or a front end, the same choices are `DM_MGS2_RESOLUTION=720|1080|1440|2160`, `DM_MGS2_RENDER_FPS=original|30|60`, `DM_MGS2_ANISOTROPY=original|1|2|4|8|16` and, on the Mac, `DM_MGS2_VSYNC=1|0`. Reset to defaults restores 720p, the game's original per-scene frame cadence, its sampler settings and VSync on. Every graphics choice takes effect on the next launch.
 
 ## Controls
 

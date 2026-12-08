@@ -42,6 +42,7 @@
 #include "msl_image.h"
 #include "dmsh_chain.h"   // DMSH_CHAIN: the translation chain version of the B shader library expected by this source tree, one for every game (beside this file, tools/dmsh_chain.py --header)
 #include "game_profile.h"   // game profile constants (profile id, the profile's switches)
+#include "../../games/graphics_profiles.h"
 // Texture slot table per stage: 0-127 the combined handles (nvnCommandBufferBindTexture), 128-255 the separate texture binds (NVN_SEPTEX_SLOT0, nvn_obj.h)
 #define NTEX 256
 // The NVN driver's constant segments c0 and c2 (byte offsets, slot counts) and the binding kinds of the shader reflection have one definition, which the shader build reads too (dmsh_build.py through dmsh_abi.py)
@@ -7004,6 +7005,7 @@ static int *g_treg_transient; static size_t g_ntreg_transient, g_treg_transient_
 static _Atomic uint64_t g_tser[1 << 20];
 static samp_par *g_sreg; static uint8_t *g_sreg_ok; static void **g_sview; static uint64_t *g_srid; static int g_nsreg;   // g_sview: sampler ID → MTLSamplerState (retained)
 static void **g_sview_w; static uint64_t *g_srid_w; static float (*g_sbk)[4];   // a sampler's twin for a border colour Metal lacks (retained, NULL = none) and the shader's factors k (see nvn_border.h)
+static void **g_sview_af; static uint64_t *g_srid_af;   // optional color-texture AF variant; the original is kept for depth and unpaired sampler bindings
 static _Atomic int g_border_any;   // a sampler needing corrections has been registered (sticky). Set before its lazy Metal creation, so its very first draw keeps the corrections
 static int border_need(NvShader *sh, int nvn_stage);
 // Memory pool Finalize: for texture IDs whose registered texture lives on this pool, drop the cached MTLTexture (view or base texture). The cache used to be released only when the ID was registered again,
@@ -7359,10 +7361,13 @@ void mtl_reg_samp(int sid, const samp_par *sp) {
     os_unfair_lock_lock(&g_rmu);
     if (id_ >= g_nsreg) { int n = id_ + 256; g_sreg = realloc_or_die(g_sreg, n * sizeof *g_sreg, "the sampler registrations"); g_sreg_ok = realloc_or_die(g_sreg_ok, n, "the sampler registrations"); g_sview = realloc_or_die(g_sview, n * sizeof *g_sview, "the sampler registrations"); g_srid = realloc_or_die(g_srid, n * sizeof *g_srid, "the sampler registrations");
         g_sview_w = realloc_or_die(g_sview_w, n * sizeof *g_sview_w, "the sampler registrations"); g_srid_w = realloc_or_die(g_srid_w, n * sizeof *g_srid_w, "the sampler registrations"); g_sbk = realloc_or_die(g_sbk, n * sizeof *g_sbk, "the sampler registrations");
+        g_sview_af = realloc_or_die(g_sview_af, n * sizeof *g_sview_af, "the sampler variants"); g_srid_af = realloc_or_die(g_srid_af, n * sizeof *g_srid_af, "the sampler variants");
         memset(g_sreg_ok + g_nsreg, 0, n - g_nsreg); memset(g_sview + g_nsreg, 0, (n - g_nsreg) * sizeof *g_sview); memset(g_srid + g_nsreg, 0, (n - g_nsreg) * sizeof *g_srid);
+        memset(g_sview_af + g_nsreg, 0, (n - g_nsreg) * sizeof *g_sview_af); memset(g_srid_af + g_nsreg, 0, (n - g_nsreg) * sizeof *g_srid_af);
         memset(g_sview_w + g_nsreg, 0, (n - g_nsreg) * sizeof *g_sview_w); memset(g_srid_w + g_nsreg, 0, (n - g_nsreg) * sizeof *g_srid_w); g_nsreg = n; }
     if (g_sview[id_]) { CFRelease(g_sview[id_]); g_sview[id_] = NULL; g_srid[id_] = 0; }
     if (g_sview_w[id_]) { CFRelease(g_sview_w[id_]); g_sview_w[id_] = NULL; g_srid_w[id_] = 0; }
+    if (g_sview_af[id_]) { defer_obj_unref((__bridge id)g_sview_af[id_]); CFRelease(g_sview_af[id_]); g_sview_af[id_] = NULL; g_srid_af[id_] = 0; }
     g_sreg[id_] = *sp; g_sreg_ok[id_] = 1;
     int bn, bw; float k[4]; const uint8_t wrap[3] = {sp->ws, sp->wt, sp->wr};
     if (nvn_border(sp->border, wrap, sp->reduction, &bn, &bw, k)) atomic_store(&g_border_any, 1);
@@ -7740,11 +7745,7 @@ static MTLSamplerAddressMode wrapm(int w) {
         case 6: return MTLSamplerAddressModeMirrorRepeat; }
     return MTLSamplerAddressModeRepeat;
 }
-static id<MTLSamplerState> samp_by_id(int sid) {   // Caller holds g_rmu
-    if (g_spool_n && sid >= g_spool_n) { if (!g_stat_samp_oob++) MLOG("sampler ID %d outside the pool (capacity %d) treated as an empty slot", sid, g_spool_n); return nil; }
-    if (sid < 0 || sid >= g_nsreg || !g_sreg_ok[sid]) { RED_ONCE(12, "sampler ID %d not registered", sid); return nil; }
-    if (g_sview[sid]) return (__bridge id<MTLSamplerState>)g_sview[sid];
-    samp_par p = g_sreg[sid];
+static MTLSamplerDescriptor *samp_descriptor(samp_par p) {
     MTLSamplerDescriptor *d = [MTLSamplerDescriptor new];
     d.magFilter = p.magf ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
     d.minFilter = (p.minf == 1 || p.minf == 3 || p.minf == 5) ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
@@ -7763,9 +7764,17 @@ static id<MTLSamplerState> samp_by_id(int sid) {   // Caller holds g_rmu
         if (d.mipFilter == MTLSamplerMipFilterNotMipmapped) { d.lodMinClamp = 0; d.lodMaxClamp = 0; }
         d.mipFilter = MTLSamplerMipFilterLinear;
     }
+    d.supportArgumentBuffers = YES;
+    return d;
+}
+static id<MTLSamplerState> samp_by_id(int sid) {   // Caller holds g_rmu
+    if (g_spool_n && sid >= g_spool_n) { if (!g_stat_samp_oob++) MLOG("sampler ID %d outside the pool (capacity %d) treated as an empty slot", sid, g_spool_n); return nil; }
+    if (sid < 0 || sid >= g_nsreg || !g_sreg_ok[sid]) { RED_ONCE(12, "sampler ID %d not registered", sid); return nil; }
+    if (g_sview[sid]) return (__bridge id<MTLSamplerState>)g_sview[sid];
+    samp_par p = g_sreg[sid];
+    MTLSamplerDescriptor *d = samp_descriptor(p);
     int bn, bw; float k[4]; const uint8_t wrap[3] = { p.ws, p.wt, p.wr }; int twin = nvn_border(p.border, wrap, p.reduction, &bn, &bw, k);   // border colours Metal lacks (nvn_border.h)
     d.borderColor = (MTLSamplerBorderColor)bn;
-    d.supportArgumentBuffers = YES;
     id<MTLSamplerState> s = [g_dev newSamplerStateWithDescriptor:d];
     if (s) { g_sview[sid] = (void *)CFBridgingRetain(s); g_srid[sid] = s.gpuResourceID._impl; }
     if (s && twin) {
@@ -7778,6 +7787,55 @@ static id<MTLSamplerState> samp_by_id(int sid) {   // Caller holds g_rmu
 static inline __attribute__((always_inline)) void *samp_fast(int sid) {
     if (sid > 0 && sid < g_nsreg && g_sreg_ok[sid] && g_sview[sid]) return g_sview[sid];
     return (__bridge void *)samp_by_id(sid);
+}
+
+// The launcher choice is read only after the guest starts creating samplers; on
+// iOS Metal can initialize before the launcher has applied its choices. g_rmu
+// serializes this cache. It never changes the guest sampler or texture storage.
+static int mgs2_anisotropy(void) {
+    static int value = -2;
+    if (value == -2) {
+        value = 0;
+        if (dm_mgs2_program(DM_GAME_ID, getenv("DM_PROGRAM"))) {
+            const char *e = getenv("DM_MGS2_ANISOTROPY"); value = dm_mgs2_anisotropy(e);
+            if (value < 0) { MLOG("[RED] DM_MGS2_ANISOTROPY=%s: expected original, 1, 2, 4, 8 or 16; keeping game filtering", e); value = 0; }
+            if (value) MLOG("[MGS2] anisotropic filtering %dx on eligible mipmapped color textures", value);
+        }
+    }
+    return value;
+}
+
+// A sampler can be shared by ordinary textures and depth buffers. Only a binding
+// with a known eligible color texture takes the alternate state. Unknown pairing
+// (a sampler pool, separate sampler ID), nearest, shadow and reduction reads keep
+// the original, as do the border-color emulation twins. Caller holds g_rmu.
+static void *samp_for_texture(int sid, int tid, uint64_t *rid) {
+    void *original = sid ? samp_fast(sid) : NULL;
+    *rid = original ? g_srid[sid] : 0;
+    int af = mgs2_anisotropy();
+    if (!original || !af || tid <= 0 || tid >= g_ntreg || !g_treg[tid].ok) return original;
+    const treg_t *r = &g_treg[tid]; const samp_par *p = &g_sreg[sid];
+    int target = tex_reg_target(r), format = r->has_v && r->v.set_format ? r->v.format : r->t.d.format;
+    unsigned base = r->has_v && r->v.set_levels ? r->v.base_level : 0;
+    unsigned levels = r->t.d.levels > base ? r->t.d.levels - base : 0;
+    if (r->has_v && r->v.set_levels && r->v.nlevels && r->v.nlevels < levels) levels = r->v.nlevels;
+    int color = !fmt_depth(r->t.d.format) && !fmt_depth(format) && !r->t.stencil &&
+        !(r->has_v && r->v.set_dsmode && r->v.dsmode) &&
+        (target == NVN_TEXTURE_TARGET_2D || target == NVN_TEXTURE_TARGET_2D_ARRAY ||
+         target == NVN_TEXTURE_TARGET_CUBEMAP || target == NVN_TEXTURE_TARGET_CUBEMAP_ARRAY);
+    if (!dm_mgs2_anisotropy_eligible(p->minf, p->magf, p->cmp_mode, p->reduction, levels, color, r->t.d.samples)) return original;
+    uint32_t pf = 0;
+    if (!nvn_fmt_to_mtl(format, &pf, NULL) || !pf || mtl_pf_dpf((MTLPixelFormat)pf) != NVN_DPF_FLOAT) return original;
+    int bn, bw; float factors[4]; const uint8_t wrap[3] = {p->ws, p->wt, p->wr};
+    if (nvn_border(p->border, wrap, p->reduction, &bn, &bw, factors)) return original;
+    if (!g_sview_af[sid]) {
+        MTLSamplerDescriptor *d = samp_descriptor(*p); d.maxAnisotropy = (NSUInteger)af; d.borderColor = (MTLSamplerBorderColor)bn;
+        id<MTLSamplerState> enhanced = [g_dev newSamplerStateWithDescriptor:d];
+        if (!enhanced) { MLOG("[RED] [MGS2] cannot create %dx anisotropic sampler; keeping game filtering", af); return original; }
+        g_sview_af[sid] = (void *)CFBridgingRetain(enhanced); g_srid_af[sid] = enhanced.gpuResourceID._impl;
+        static int first; if (!first++) MLOG("[MGS2] applied %dx anisotropy to sampler %d with color texture %d", af, sid, tid);
+    }
+    *rid = g_srid_af[sid]; return g_sview_af[sid];
 }
 
 // ---------- Argument buffer blocks: written by the CPU as a submission is encoded, reclaimed after the GPU completes ----------
@@ -12799,7 +12857,8 @@ static uint64_t htab_gpu(int stage, const nvn_rbind *b, __unsafe_unretained id<M
     if (p->cap < bytes) { free(p->copy); free(p->ser); p->copy = malloc(bytes ? bytes : 8); p->ser = malloc(bytes ? bytes : 8); p->cap = bytes; }
     static uint64_t e[8193]; static uint32_t lead[8193]; memset(lead, 0, sizeof lead);
     for (uint32_t k = 0; k < n; k++) { uint64_t r = 0; p->ser[k] = 0;
-        if (samp) { int sid = c2s >= 0 ? c2s : ubo_samp_id(w[k * 2]); if (sid > 0 && sid < g_nsreg && g_sreg_ok[sid] && samp_fast(sid)) r = g_srid[sid]; }
+        if (samp) { int sid = c2s >= 0 ? c2s : ubo_samp_id(w[k * 2]);
+            if (sid > 0 && sid < g_nsreg && g_sreg_ok[sid]) samp_for_texture(sid, b->raw_id ? 0 : ubo_tex_id(w[k * 2]), &r); }
         else { int tid = ubo_tex_id(w[k * 2]); if (tid > 0 && tid < g_ntreg && g_treg[tid].ok && (g_treg[tid].view || (!g_treg[tid].gone && tex_storage_live(&g_treg[tid].t)))) {   // as for the samplers: other data, not a handle
                 void *tv = NULL; uint64_t tr = tex_fast_rid(tid, &tv); __unsafe_unretained id<MTLTexture> t = (__bridge id<MTLTexture>)tv;
                 if (t && t.textureType != (MTLTextureType)b->dtt) { uint64_t r2 = 0; t = tex_fit_elem(tid, t, (MTLTextureType)b->dtt, &r2); tr = t ? r2 : 0; }   // a handle the shader does not pick here may be another kind
@@ -13128,8 +13187,10 @@ static int encode_args_full(id<MTLCommandEncoder> en, NvShader *sh, int nvn_stag
             for (int k = 0; k < b->n; k++) {   // only registered IDs are looked up: most elements are other data the shader never picks as a handle
                 int sid = sampu_id(nvn_stage, b, k); if (sid >= g_nsreg || !g_sreg_ok[sid]) sid = 0;
                 if (bl && (sid || (b->soff && b->sreg == DMSH_SREG_C2 && !k))) PD("B %llu st%d sampu [%d] sid=%d%s", g_stat_pass, nvn_stage, k, sid, b->soff && b->sreg == DMSH_SREG_C2 ? " from c2" : "");
-                __unsafe_unretained id<MTLSamplerState> ss = sid ? (__bridge id<MTLSamplerState>)samp_fast(sid) : nil;
-                slots[aid + k] = sid && sid < g_nsreg && g_srid[sid] ? g_srid[sid] : dummy_samp_rid();
+                uint64_t srid = 0;
+                int tid = b->raw_id ? 0 : ubo_tex_id(ubo_handle(nvn_stage, reg, b->off + 8 * k));
+                __unsafe_unretained id<MTLSamplerState> ss = (__bridge id<MTLSamplerState>)samp_for_texture(sid, tid, &srid);
+                slots[aid + k] = srid ? srid : dummy_samp_rid();
                 USE(ss ? ss : dummy_samp(), MTLResourceUsageRead);
             }
         } else if (b->kind == NVN_RB_TEXU && b->n) {   // an array of handles in a uniform buffer that the shader indexes at run time (Ryujinx's texture array from a buffer): element k = the handle
@@ -13148,11 +13209,14 @@ static int encode_args_full(id<MTLCommandEncoder> en, NvShader *sh, int nvn_stag
             if (!(sh->logged & 4)) { sh->logged |= 4; static int nlog; if (nlog++ < 32) MLOG("shader %s (stage %d): an array of %d handles in uniform slot %d, elements %#llx hold textures", sh->key, nvn_stage, b->n, reg, (unsigned long long)real); }
         } else if (b->kind == NVN_RB_SAMP || b->kind == NVN_RB_SAMPT || b->kind == NVN_RB_SAMPU || b->kind == NVN_RB_SAMPI) {   // SAMPT: the sampler part of a combined handle (texture ID | sampler ID << 20); SAMPU: the same, with the handle in a uniform buffer
             int sid = bind_sid(nvn_stage, b);
-            __unsafe_unretained id<MTLSamplerState> ss = sid ? (__bridge id<MTLSamplerState>)samp_fast(sid) : nil;
+            int tid = b->kind == NVN_RB_SAMPT ? (int)(bound_tex(nvn_stage, reg) & 0xfffff) :
+                b->kind == NVN_RB_SAMPU && !b->raw_id ? ubo_tex_id(ubo_bind_handle(nvn_stage, b)) : 0;
+            uint64_t srid = 0;
+            __unsafe_unretained id<MTLSamplerState> ss = (__bridge id<MTLSamplerState>)samp_for_texture(sid, tid, &srid);
             if (b->bw && ss && g_sview_w[sid]) {   // a twin (dmsh_rewrite.py border_emu) of a sampler whose border colour Metal lacks: the shader corrects its samples
                 ss = (__bridge id<MTLSamplerState>)g_sview_w[sid]; slots[aid] = g_srid_w[sid];
                 bmask |= 1u << (b->bw - 1); memcpy(bk[b->bw - 1], g_sbk[sid], sizeof bk[0]);
-            } else slots[aid] = sid && sid < g_nsreg && g_srid[sid] ? g_srid[sid] : dummy_samp_rid();   // a twin of any other sampler is never sampled
+            } else slots[aid] = srid ? srid : dummy_samp_rid();   // a twin of any other sampler is never sampled
             USE(ss ? ss : dummy_samp(), MTLResourceUsageRead);
             if (bl && sid > 0) { int ok = sid < g_nsreg && g_sreg_ok[sid]; samp_par sp = ok ? g_sreg[sid] : (samp_par){0};   // g_rmu is already held in this section
                 if (ok) PD("B %llu st%d samp reg%d sid=%d mag=%d min=%d (0 nearest / 1 linear; 2–5 with mips) wrap=%d,%d,%d border=%g,%g,%g,%g lod=%g..%g bias=%g aniso=%g cmp=%d/%d %s", g_stat_pass, nvn_stage, reg, sid, (int)sp.magf, (int)sp.minf,
@@ -13279,9 +13343,10 @@ static int encode_args_full(id<MTLCommandEncoder> en, NvShader *sh, int nvn_stag
         } else if (b->kind == NVN_RB_SAMPA) {   // its samplers: element k = the sampler of the handle at c2 byte off + 8k, ORed with the separate sampler word at soff (handle type 1) as the GPU does
             uint64_t sw = b->soff ? c2_handle(nvn_stage, b->soff) : 0;
             for (int k = 0; k < b->n; k++) {
-                int sid = (int)((c2_handle(nvn_stage, b->off + 8u * k) | sw) >> 20);
-                __unsafe_unretained id<MTLSamplerState> ss = sid ? (__bridge id<MTLSamplerState>)samp_fast(sid) : nil;
-                slots[aid + k] = sid && sid < g_nsreg && g_srid[sid] ? g_srid[sid] : dummy_samp_rid();
+                uint64_t handle = c2_handle(nvn_stage, b->off + 8u * k) | sw, srid = 0;
+                int sid = (int)(handle >> 20), tid = (int)(handle & 0xfffff);
+                __unsafe_unretained id<MTLSamplerState> ss = (__bridge id<MTLSamplerState>)samp_for_texture(sid, tid, &srid);
+                slots[aid + k] = srid ? srid : dummy_samp_rid();
                 USE(ss ? ss : dummy_samp(), MTLResourceUsageRead);
             }
         } else if (b->kind == NVN_RB_SAMPD) {   // its samplers: element k = the separate sampler in slot k, else the sampler of a combined handle in texture slot k
@@ -16165,7 +16230,10 @@ static void draw_tex(const p_draw_tex *c) {
         pso = [NSMutableDictionary dictionary];
     }
     os_unfair_lock_lock(&g_rmu);
-    id<MTLTexture> t = tex_by_id((int)(bound_handle(c->h) & 0xfffff)); id<MTLSamplerState> ss = samp_by_id((int)(bound_handle(c->h) >> 20));
+    uint64_t handle = bound_handle(c->h), srid = 0;
+    int sid = (int)(handle >> 20);
+    id<MTLTexture> t = tex_by_id((int)(handle & 0xfffff));
+    id<MTLSamplerState> ss = sid ? (__bridge id<MTLSamplerState>)samp_for_texture(sid, (int)(handle & 0xfffff), &srid) : samp_by_id(0);   // DrawTexture accepts a registered sampler 0
     os_unfair_lock_unlock(&g_rmu);
     if (!t || !ss) { RED_ONCE(122, "DrawTexture: texture handle %#llx has no texture or sampler", (unsigned long long)c->h); return; }
     if (t.textureType != MTLTextureType2D || fmt_int_or_ds(t.pixelFormat)) { RED_ONCE(123, "DrawTexture: source type %lu format %lu not drawn (2D float / unorm only)", (unsigned long)t.textureType, (unsigned long)t.pixelFormat); return; }
@@ -18195,6 +18263,15 @@ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t t
     BOOL display_sync = YES;
     if (!strcmp(DM_GAME_ID, "0100D0B01C4F4002") && mgs4_vsync)
         display_sync = strcmp(mgs4_vsync, "0") != 0;
+    if (dm_mgs2_program(DM_GAME_ID, getenv("DM_PROGRAM"))) {
+        static int value = -2;
+        if (value == -2) {
+            const char *e = getenv("DM_MGS2_VSYNC"); value = dm_mgs2_vsync(e);
+            if (value < 0) { MLOG("[RED] DM_MGS2_VSYNC=%s: expected 0 or 1; keeping display synchronization on", e); value = 1; }
+            MLOG("[MGS2] display synchronization %s; game timing remains independent of this setting", value ? "on" : "off");
+        }
+        display_sync = value != 0;
+    }
     if (layer.displaySyncEnabled != display_sync)
         layer.displaySyncEnabled = display_sync;   // Windowed mode follows the display's vsync to prevent tearing
 #endif

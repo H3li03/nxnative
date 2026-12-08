@@ -11,6 +11,7 @@
 #include <mach-o/getsect.h>
 #include <mach-o/ldsyms.h>
 #include "hle.h"
+#include "../games/graphics_profiles.h"
 #if TARGET_OS_IPHONE
 #include <mach/mach.h>
 #endif
@@ -314,6 +315,8 @@ static void read_layout(module_t *m, const char *dir) {
         else if (!strcmp(key, "DATA_OFF")) m->data_off = v;
         else if (!strcmp(key, "FPS_STATE_OFF")) m->fps_state_off = v;
         else if (!strcmp(key, "RENDER_SCALE")) m->render_scale_max = (uint32_t)v;
+        else if (!strcmp(key, "MGS2_GRAPHICS")) m->mgs2_graphics = v == 1;
+        else if (!strcmp(key, "MGS2_FRAME_RATE")) m->mgs2_frame_rate = v == 1;
         else if (!strcmp(key, "STEP_MAX")) m->step_max = (uint32_t)v;
         else if (!strcmp(key, "UE_MALLOC_VT")) m->ue_malloc_vt = v;
         else if (!strcmp(key, "UE_MALLOC_SLOT")) m->ue_malloc_slot = (unsigned)v;
@@ -359,8 +362,18 @@ uint8_t *dm_fps_state;
 int dm_fps_step_max;   // the largest step the stubs give the game (STEP_MAX in its fixups table; 0 = FSTEP_MAX): the frame step holds frames and pays back within it (hle_nvn.c)
 static const char *g_fps_mod;   // the module holding the state page (for the log)
 static float g_render_scale_max = 1.0f;   // the render-scale stub's largest scale (RENDER_SCALE in its fixups table; 1 for a stub that only lowers the game's size)
+static int g_mgs2_graphics, g_mgs2_frame_rate;
 static void install_fps_state(module_t *m) {
     if (m->fps_state_off + 0x40 > m->size || m->fps_state_off < m->key_page_off + m->key_page_size) die("%s: frame step state page out of range", m->name);
+    if (m->mgs2_graphics) {
+        if (strcmp(m->name, "main") || strcmp(m->build_id, DM_MGS2_MAIN_BUILD) ||
+            !dm_mgs2_program(DM_GAME_ID, getenv("DM_PROGRAM")))
+            die("%s: MGS2 graphics capability does not match the reviewed program/build", m->name);
+        if (m->fps_state_off > m->size || m->size - m->fps_state_off < DM_MGS2_STATE_FPS + sizeof(uint32_t))
+            die("%s: MGS2 graphics state page out of range", m->name);
+        g_mgs2_graphics = 1;
+        g_mgs2_frame_rate = m->mgs2_frame_rate;
+    }
     dm_fps_state = m->base + m->fps_state_off; g_fps_mod = m->name; dm_fps_step_max = (int)m->step_max;
     if (m->render_scale_max > 1) g_render_scale_max = (float)m->render_scale_max;
 }
@@ -368,6 +381,35 @@ static void install_fps_state(module_t *m) {
 // DM_RENDER_SCALE (Launcher.swift), and nothing reads the page before the game runs
 void dm_fps_state_apply(void) {
     if (!dm_fps_state) return;
+    if (g_mgs2_graphics) {
+        // The signed rewriter stubs read data only. Fill it after the launcher,
+        // before guest initializers allocate their targets, on both platforms.
+        unsigned width = 1280, height = 720;
+        const char *resolution = getenv("DM_MGS2_RESOLUTION");
+        if (!dm_mgs2_resolution(resolution, &width, &height))
+            LOG("[RED] MGS2: DM_MGS2_RESOLUTION=%s must be 720, 1080, 1440 or 2160; using 720p", resolution);
+        memcpy(dm_fps_state + DM_MGS2_STATE_WIDTH, &width, sizeof(uint32_t));
+        memcpy(dm_fps_state + DM_MGS2_STATE_HEIGHT, &height, sizeof(uint32_t));
+        uint32_t render_fps = 0;
+        const char *cadence = getenv("DM_MGS2_RENDER_FPS");
+        int requested_fps = dm_mgs2_render_fps(cadence);
+        if (requested_fps < 0)
+            LOG("[RED] MGS2: DM_MGS2_RENDER_FPS=%s must be original, 30 or 60; keeping scene cadence", cadence);
+        else if (g_mgs2_frame_rate) render_fps = (uint32_t)requested_fps;
+        else if (requested_fps)
+            LOG("[RED] MGS2: native render-cadence stub is absent; keeping scene cadence");
+        memcpy(dm_fps_state + DM_MGS2_STATE_FPS, &render_fps, sizeof render_fps);
+        // Graphics-only state must not tell the generic pacer that this game
+        // has a host-controlled simulation step. Its original timing stays active.
+        float target = 0;
+        memcpy(dm_fps_state, &target, sizeof target);
+        LOG("MGS2: requested engine rendering %ux%u%s", width, height,
+            height == 720 ? " (original)" : " (experimental; verify render trace)");
+        if (render_fps)
+            LOG("MGS2: experimental native render cadence %u fps for 60 Hz simulation; native 30 Hz scenes preserved", render_fps);
+        else LOG("MGS2: original per-scene render cadence");
+        return;
+    }
     const char *e = getenv("DM_FPS_TARGET"); int t = e ? atoi(e) : DM_GAME_FPS_TARGET;
     if (t != 0 && t != 30 && t != 60) { LOG("[RED] DM_FPS_TARGET=%s: must be 0, 30 or 60; using the game's own frame step", e); t = 0; }
     float f = (float)t; memcpy(dm_fps_state, &f, sizeof f);

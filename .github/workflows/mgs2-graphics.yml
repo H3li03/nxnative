@@ -1,0 +1,91 @@
+# This branch's graphics work needs both executable ARM64 stub checks and Apple
+# compile/link checks. All inputs are synthetic; no game, keys or signing needed.
+name: MGS2 graphics build
+
+on:
+  push:
+    branches: [mgs2-iOS-Mac-native]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mgs2-graphics-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  portable:
+    name: Settings, loader and ARM64 stubs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install test dependencies
+        run: python -m pip install lz4==4.4.5 capstone==5.0.9 unicorn==2.1.4
+      - name: Run MGS2 tests and launcher integration
+        run: |
+          python -m unittest discover -s dm/tools/tests -p 'test_mgs2*.py' -v
+          python -m unittest -v dm.tools.tests.test_launcher_settings dm.tools.tests.test_nsp_mac_app.Script
+
+  apple:
+    name: Mac and iOS compile/link
+    # Keep the same supported toolchain as tests.yml and dmsh_chain.lock.
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      GAME: 0100A4301AA0C001
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the supported Metal toolchain and XcodeGen
+        run: |
+          xcodebuild -downloadComponent MetalToolchain
+          command -v xcodegen || brew install xcodegen
+          xcodebuild -version
+          xcrun metal --version
+          python3 dm/gfx/tools/own_compilers.py --check-metal
+      - name: Compile the Mac host for the menu and gameplay profiles
+        run: |
+          mkdir -p logs
+          for profile in 0100A4301AA0C000 0100A4301AA0C001; do
+            make -C dm/host GAME="$profile" -j3 dmhost 2>&1 | tee "logs/mac-$profile.log"
+          done
+      - name: Compile and link the actual Mac launcher
+        run: |
+          python3 - <<'PY' 2>&1 | tee logs/mac-launcher.log
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, 'dm/mac')
+          import pack_app
+          def xcrun(*args):
+              return subprocess.check_output(['xcrun', *args], text=True).strip()
+          output = Path(os.environ['RUNNER_TEMP']) / 'mgs2-launcher/Contents/MacOS/launcher'
+          output.parent.mkdir(parents=True, exist_ok=True)
+          pack_app.build_launcher(output, pack_app.min_os(Path('dm/host/dmhost')),
+              Path(xcrun('--find', 'clang')), Path(xcrun('--find', 'swiftc')),
+              Path(xcrun('--sdk', 'macosx', '--show-sdk-path')))
+          PY
+      - name: Compile the iPhone host sources
+        run: python3 dm/ios/tools/compile_check.py 2>&1 | tee logs/ios-compile.log
+      - name: Compile and link the unsigned iOS app with synthetic inputs
+        run: python3 dm/ios/tools/build_smoke.py --output "$RUNNER_TEMP/mgs2-ios-smoke" 2>&1 | tee logs/ios-link.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mgs2-apple-build-logs
+          path: logs
+          retention-days: 7
