@@ -15373,6 +15373,10 @@ static void draw_(const p_draw *dw, const p_draw_idx *di) {
         tw == 1536 && th == 1024 && S.has_vp && S.vp[0][0] == 0 && S.vp[0][1] == 0 &&
         (S.vp[0][2] == 320 || S.vp[0][2] == 256) && S.vp[0][3] == 256 && R.has_sc && !S.rast_discard &&
         R.sc.x == 0 && R.sc.y == 0 && R.sc.w == S.vp[0][2] && R.sc.h == 256;
+    // Diagnostic only: suppress one suspected feedback shader at a time.
+    const char *mgs1_skip_fs = getenv("DM_MGS1_SKIP_FS");
+    if (mgs1_probe && mgs1_skip_fs && pr->sh[1] &&
+        !strcmp(pr->sh[1]->key, mgs1_skip_fs)) return;
     if (mgs1_probe) { static int noted; if (!noted) { noted = 1; MLOG("MGS1 raster probe: %dx256 -> %dx%d (sampling unchanged)", (int)S.vp[0][2], (int)S.vp[0][2] * mgs1_factor, 256 * mgs1_factor); } }
     { MTLViewport v = S.has_vp ? (MTLViewport){S.vp[0][0], S.vp[0][1], S.vp[0][2], S.vp[0][3], S.dr[0], S.dr[1]} : (MTLViewport){0, 0, tw, th, 0, 1};
       if (mgs1_probe) { v.width *= mgs1_factor; v.height *= mgs1_factor; }
