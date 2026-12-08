@@ -6620,13 +6620,22 @@ static os_unfair_lock g_fn_dev_lock = OS_UNFAIR_LOCK_INIT;
 @interface FnDev : NSObject { @public id<MTLFunction> fn; } @end
 @implementation FnDev @end
 static NSMapTable *g_fn_dev;   // a function fn_spec left unspecialized → its stable specialization record (fn filled by fn_dev)
+static void mgs1_water_constants(id<MTLLibrary> lib, NSString *name, MTLFunctionConstantValues *cv) {
+    if (!cv || strcmp(DM_GAME_ID, "0100C1301A9C2000")) return;
+    if (![lib newFunctionWithName:name].functionConstantsDictionary[@"dm_mgs1_water_fc"]) return;
+    const char *scale = getenv("DM_MGS1_INTERNAL_SCALE");
+    float factor = scale && !strcmp(scale, "4") ? 4.f : scale && !strcmp(scale, "2") ? 2.f : 1.f;
+    [cv setConstantValue:&factor type:MTLDataTypeFloat withName:@"dm_mgs1_water_fc"];
+}
 static id<MTLFunction> fn_lib_spec(id<MTLLibrary> lib, NSString *name, MTLFunctionConstantValues *cv, NSError **e) {
     if (!lib || !name || !cv) return nil;
+    mgs1_water_constants(lib, name, cv);
     return fn4_note(dev_fn(lib, name, cv, e), lib, name, cv);
 }
 static id<MTLFunction> fn_spec(id<MTLLibrary> lib, NSString *name, MTLFunctionConstantValues *cv, NSError **e) {
     if (!lib || !name) return nil;
     if (!pso4_compiler()) return fn_lib_spec(lib, name, cv, e);
+    mgs1_water_constants(lib, name, cv);
     id<MTLFunction> f = [lib newFunctionWithName:name];
     if (!f) { if (e) *e = [NSError errorWithDomain:@"dm" code:1 userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:@"no function %@ in the library", name]}]; return nil; }
     if (!f.functionConstantsDictionary.count) return fn4_note(f, lib, name, nil);
