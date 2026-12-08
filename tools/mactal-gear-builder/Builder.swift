@@ -128,6 +128,91 @@ test -f "$repo/build_mgs4.sh"
         run(arguments: ["-c", script, "setup", repo], directory: work, env: env, activity: "Preparing project", success: "Project ready", completion: completion)
     }
 
+
+    func prepareMGS1(work: String, repo: String, completion: @escaping (Bool) -> Void) {
+        guard !running else { return }
+        var env = ProcessInfo.processInfo.environment
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        env["PATH"] = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:" + (env["PATH"] ?? "")
+        let script = #"""
+set -euo pipefail
+repo="$1"
+url="https://github.com/H3li03/nxnative.git"
+branch="mgs1-iOS-Mac-native"
+if [ -e "$repo" ] || [ -L "$repo" ]; then
+    [ -d "$repo/.git" ] || { echo "Existing folder is not a Git checkout: $repo"; exit 1; }
+    origin=$(git -C "$repo" remote get-url origin)
+    case "$origin" in "$url"|https://github.com/H3li03/nxnative|git@github.com:H3li03/nxnative.git) ;; *) echo "Unexpected origin: $origin"; exit 1;; esac
+    [ "$(git -C "$repo" branch --show-current)" = "$branch" ] || { echo "Wrong branch; choose a different project folder."; exit 1; }
+    [ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ] || { echo "Local tracked changes detected; update manually."; exit 1; }
+    git -C "$repo" pull --ff-only origin "$branch"
+else
+    git clone --progress --single-branch --branch "$branch" "$url" "$repo"
+fi
+git -C "$repo" submodule update --init --recursive --progress
+git -C "$repo" log -1 --oneline
+test -f "$repo/scripts/build_ipa_from_nsp.py"
+"""#
+        run(arguments: ["-c", script, "setup", repo], directory: work, env: env,
+            activity: "Preparing MGS1 project", success: "MGS1 project ready", completion: completion)
+    }
+
+    func startMGS1(repo: String, work: String, target: String, keys: String, base: String, update: String) {
+        guard !running else { return }
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/share/dotnet:/usr/bin:/bin:/usr/sbin:/sbin:" + (env["PATH"] ?? "")
+        env["PYTHONUNBUFFERED"] = "1"
+        env["MGS1_WORK"] = work
+        env["MGS1_KEYS"] = keys
+        env["MGS1_BASE"] = base
+        env["MGS1_UPDATE"] = update
+        env["MGS1_TARGET"] = target
+        let script = #"""
+set -euo pipefail
+repo="$PWD"
+work="$MGS1_WORK"
+test "$(git branch --show-current)" = "mgs1-iOS-Mac-native" || { echo "Wrong MGS1 repository branch"; exit 1; }
+test -z "$(git status --porcelain --untracked-files=no)" || { echo "Local tracked changes detected; update manually."; exit 1; }
+echo "=== UPDATING MGS1 SOURCES ==="
+git pull --ff-only origin mgs1-iOS-Mac-native
+git submodule update --init --recursive
+git log -1 --oneline
+test -f scripts/build_ipa_from_nsp.py
+[ -f "$MGS1_BASE" ] && [ -f "$MGS1_KEYS" ] || { echo "Select a valid MGS1 NSP and prod.keys"; exit 1; }
+if [ -n "$MGS1_UPDATE" ]; then
+    [ -f "$MGS1_UPDATE" ] || { echo "Selected update NSP not found"; exit 1; }
+    [ "$MGS1_BASE" != "$MGS1_UPDATE" ] || { echo "Base and update must be different files"; exit 1; }
+fi
+py="$repo/.venv/bin/python"
+if [ ! -x "$py" ]; then
+    if [ -x "$work/.venv/bin/python" ]; then py="$work/.venv/bin/python"
+    elif command -v python3.14 >/dev/null 2>&1; then py="$(command -v python3.14)"
+    else echo "Python 3.14 not found."; exit 1
+    fi
+fi
+input="$work/.mactal-mgs1-input"
+mkdir -p "$input" "$work/build"
+if [ ! -f "$input/.mactal-owned" ]; then
+    [ -z "$(ls -A "$input")" ] || { echo "Existing input folder is not managed by MacTal Gear"; exit 1; }
+    touch "$input/.mactal-owned"
+fi
+rm -f "$input/MGS1-base.nsp" "$input/MGS1-update.nsp"
+ln -s "$MGS1_BASE" "$input/MGS1-base.nsp"
+if [ -n "$MGS1_UPDATE" ]; then ln -s "$MGS1_UPDATE" "$input/MGS1-update.nsp"; fi
+if [ "$MGS1_TARGET" = 1 ] || [ "$MGS1_TARGET" = 3 ]; then
+    echo "=== BUILDING MGS1 FOR MACOS ==="
+    "$py" scripts/build_ipa_from_nsp.py "$input" --keys "$MGS1_KEYS" --title-id 0100C1301A9C2000 --work-dir "$work/build" --provisional --keep-extracted --progress lines --platform mac-app --app-name "Metal Gear Solid" --no-prebake -o "$work/MGS1.app"
+fi
+if [ "$MGS1_TARGET" = 2 ] || [ "$MGS1_TARGET" = 3 ]; then
+    echo "=== BUILDING MGS1 FOR IOS/IPADOS ==="
+    "$py" scripts/build_ipa_from_nsp.py "$input" --keys "$MGS1_KEYS" --title-id 0100C1301A9C2000 --work-dir "$work/build" --provisional --keep-extracted --progress lines --platform ios --app-name "Metal Gear Solid" -o "$work/MGS1.ipa"
+fi
+echo "=== MGS1 BUILD FINISHED ==="
+"""#
+        run(arguments: ["-c", script], directory: repo, env: env,
+            activity: "Building MGS1", success: "MGS1 build complete")
+    }
+
     private func run(arguments: [String], directory: String, env: [String:String], activity: String, success: String, completion: ((Bool) -> Void)? = nil) {
         let p = Process()
         let pipe = Pipe()
