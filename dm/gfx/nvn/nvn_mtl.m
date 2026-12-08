@@ -15366,14 +15366,16 @@ static void draw_(const p_draw *dw, const p_draw_idx *di) {
     NSUInteger tw = g_pass.tw, th = g_pass.th;
     // Experimental MGS1 raster probe: only the observed PS1 candidate draw, not the compositor.
     const char *mgs1_scale = getenv("DM_MGS1_INTERNAL_SCALE");
-    int mgs1_probe = !strcmp(DM_GAME_ID, "0100C1301A9C2000") && mgs1_scale && !strcmp(mgs1_scale, "2") &&
+    const int mgs1_factor = mgs1_scale && !strcmp(mgs1_scale, "4") ? 4 :
+        mgs1_scale && !strcmp(mgs1_scale, "2") ? 2 : 1;
+    int mgs1_probe = !strcmp(DM_GAME_ID, "0100C1301A9C2000") && mgs1_factor > 1 &&
         pr->sh[0] && !strncmp(pr->sh[0]->key, "cb8e86c8248a185a", 16) &&
         tw == 1536 && th == 1024 && S.has_vp && S.vp[0][0] == 0 && S.vp[0][1] == 0 &&
         S.vp[0][2] == 320 && S.vp[0][3] == 256 && R.has_sc && !S.rast_discard &&
         R.sc.x == 0 && R.sc.y == 0 && R.sc.w == 320 && R.sc.h == 256;
-    if (mgs1_probe) { static int noted; if (!noted) { noted = 1; MLOG("MGS1 raster probe: 320x256 -> 640x512 (sampling unchanged)"); } }
+    if (mgs1_probe) { static int noted; if (!noted) { noted = 1; MLOG("MGS1 raster probe: 320x256 -> %dx%d (sampling unchanged)", 320 * mgs1_factor, 256 * mgs1_factor); } }
     { MTLViewport v = S.has_vp ? (MTLViewport){S.vp[0][0], S.vp[0][1], S.vp[0][2], S.vp[0][3], S.dr[0], S.dr[1]} : (MTLViewport){0, 0, tw, th, 0, 1};
-      if (mgs1_probe) { v.width *= 2; v.height *= 2; }
+      if (mgs1_probe) { v.width *= mgs1_factor; v.height *= mgs1_factor; }
       if (vp_origin_ll()) { v.originY += v.height; v.height = -v.height; }   // the viewport command's recording device origin
       // Viewport swizzle: NEGATIVE_Y negates clip y, the same as the viewport flipped about its centre; facing is decided after it on the GPU as in Metal, so the winding stays.
       // Other swizzles (axis exchanges, negated x / z / w) are no viewport change and are drawn unswizzled
@@ -15388,7 +15390,7 @@ static void draw_(const p_draw *dw, const p_draw_idx *di) {
         if (x1 <= x0 || y1 <= y0) { PD("Z %llu draw skipped: empty scissor (%d,%d %dx%d, target %lux%lu)", g_stat_pass, R.sc.x, R.sc.y, R.sc.w, R.sc.h, (unsigned long)tw, (unsigned long)th); return; }
         sc = (MTLScissorRect){(NSUInteger)x0, (NSUInteger)y0, (NSUInteger)(x1 - x0), (NSUInteger)(y1 - y0)};
     }
-    if (mgs1_probe) { sc.width *= 2; sc.height *= 2; }
+    if (mgs1_probe) { sc.width *= mgs1_factor; sc.height *= mgs1_factor; }
     if (!(g_ed.ok & ED_SC) || memcmp(&g_ed.sc, &sc, sizeof sc)) { enc_r_scissor(en, sc); g_ed.sc = sc; g_ed.ok |= ED_SC; }
     if (S.poly.cull == NVN_FACE_FRONT_AND_BACK && !S.rast_discard && !g_wl.on) { PD("Z %llu draw skipped: both faces culled", g_stat_pass); return; }
     { int cu = g_wl.on ? MTLCullModeNone : S.poly.cull == NVN_FACE_FRONT ? MTLCullModeFront : S.poly.cull == NVN_FACE_BACK ? MTLCullModeBack : MTLCullModeNone;   // a line has no faces: its quads are never culled
@@ -15429,7 +15431,7 @@ static void draw_(const p_draw *dw, const p_draw_idx *di) {
     }
     // MGS1 experimental compositor: copy the verified four-vertex quad into the submission arena.
     // Never edit guest memory; native vertex bindings are restored by bind_vbufs on the next draw.
-    if (!cur_pull && !strcmp(DM_GAME_ID, "0100C1301A9C2000") && mgs1_scale && !strcmp(mgs1_scale, "2") &&
+    if (!cur_pull && !strcmp(DM_GAME_ID, "0100C1301A9C2000") && mgs1_factor > 1 &&
         dw && !di && !dw->ind && dw->prim == 5 && dw->count == 4 && dw->first == 0 && dw->instances == 1 &&
         pr->sh[0] && pr->sh[1] && !strcmp(pr->sh[0]->key, "7fc19b25907bdb08_b") &&
         !strcmp(pr->sh[1]->key, "e0bd3c058f241f7f_b") && tw == 1920 && th == 1080 &&
@@ -15451,13 +15453,13 @@ static void draw_(const p_draw *dw, const p_draw_idx *di) {
                     float u = (i & 1) ? 320.f / 1536.f : 0.f;
                     float v = (i & 2) ? 256.f / 1024.f : 0.f;
                     if (!(fabsf(uv[0] - u) < 0.00001f && fabsf(uv[1] - v) < 0.00001f)) match = 0;
-                    uv[0] *= 2; uv[1] *= 2; memcpy(quad + i * 20 + 12, uv, 8);
+                    uv[0] *= mgs1_factor; uv[1] *= mgs1_factor; memcpy(quad + i * 20 + 12, uv, 8);
                 }
                 if (match) {
                     id<MTLBuffer> ab; arena_at at = arena_take(sizeof quad, &ab);
                     memcpy(at.cpu, quad, sizeof quad);
                     enc_r_vbuf(en, VB_SLOT(0), at.gpu);
-                    static int noted; if (!noted++) MLOG("MGS1 compositor probe: UV region 320x256 -> 640x512");
+                    static int noted; if (!noted++) MLOG("MGS1 compositor probe: UV region 320x256 -> %dx%d", 320 * mgs1_factor, 256 * mgs1_factor);
                 }
             }
         }
