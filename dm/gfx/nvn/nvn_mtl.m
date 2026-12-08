@@ -15427,6 +15427,41 @@ static void draw_(const p_draw *dw, const p_draw_idx *di) {
         PD("M %llu binding the draw's arguments ended the render pass (texture upgrade); encoded again", g_stat_pass);
         again = 1; draw(dw, di); again = 0; return;
     }
+    // MGS1 experimental compositor: copy the verified four-vertex quad into the submission arena.
+    // Never edit guest memory; native vertex bindings are restored by bind_vbufs on the next draw.
+    if (!cur_pull && !strcmp(DM_GAME_ID, "0100C1301A9C2000") && mgs1_scale && !strcmp(mgs1_scale, "2") &&
+        dw && !di && !dw->ind && dw->prim == 5 && dw->count == 4 && dw->first == 0 && dw->instances == 1 &&
+        pr->sh[0] && pr->sh[1] && !strcmp(pr->sh[0]->key, "7fc19b25907bdb08_b") &&
+        !strcmp(pr->sh[1]->key, "e0bd3c058f241f7f_b") && tw == 1920 && th == 1080 &&
+        S.nattr == 3 && S.stream[0].stride == 20 && S.stream[0].divisor == 0 && S.vbuf[0].size == 80 &&
+        S.attr[0].stream == 0 && S.attr[0].fmt == 0x16 && S.attr[0].offset == 0 &&
+        S.attr[1].stream == 0 && S.attr[1].fmt == 0x25 && S.attr[1].offset == 8 &&
+        S.attr[2].stream == 0 && S.attr[2].fmt == 0x16 && S.attr[2].offset == 12) {
+        int tid = (int)(bound_tex(1, 0) & 0xfffff);
+        void *mb; uint64_t mo;
+        if (tid > 0 && tid < g_ntreg && g_treg[tid].ok &&
+            g_treg[tid].t.d.width == 1536 && g_treg[tid].t.d.height == 1024 &&
+            !pend_hits(S.vbuf[0].address, 80) && mtl_addr(S.vbuf[0].address, 80, &mb, &mo)) {
+            const uint8_t *base = [(__bridge id<MTLBuffer>)mb contents];
+            if (base) {
+                uint8_t quad[80]; memcpy(quad, base + mo, sizeof quad);
+                int match = 1;
+                for (int i = 0; i < 4; i++) {
+                    float uv[2]; memcpy(uv, quad + i * 20 + 12, 8);
+                    float u = (i & 1) ? 320.f / 1536.f : 0.f;
+                    float v = (i & 2) ? 256.f / 1024.f : 0.f;
+                    if (!(fabsf(uv[0] - u) < 0.00001f && fabsf(uv[1] - v) < 0.00001f)) match = 0;
+                    uv[0] *= 2; uv[1] *= 2; memcpy(quad + i * 20 + 12, uv, 8);
+                }
+                if (match) {
+                    id<MTLBuffer> ab; arena_at at = arena_take(sizeof quad, &ab);
+                    memcpy(at.cpu, quad, sizeof quad);
+                    enc_r_vbuf(en, VB_SLOT(0), at.gpu);
+                    static int noted; if (!noted++) MLOG("MGS1 compositor probe: UV region 320x256 -> 640x512");
+                }
+            }
+        }
+    }
     // The fragment state the translated pixel shader reads beside its bindings (also for a shader without any): the alpha test, the blend words under the draw's map, the logic
     // operation. Bound here, on the encoder the draw goes to, rather than in encode_args, which only binds the shader's own resources and does not know the draw's map
     if (pr->sh[1] && !S.rast_discard) {
