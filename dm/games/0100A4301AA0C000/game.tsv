@@ -1,0 +1,21 @@
+# MGS2 2.1.0: tested standalone profile; multiprogram integration experimental
+title_id	0100A4301AA0C000
+program_id	0100A4301AA0C000
+programs	1=0100A4301AA0C001
+name	METAL GEAR SOLID 2: Sons of Liberty - Master Collection Version
+ipa	MetalGearSolid2SonsOfLibertyMasterCollectionVers.ipa
+app_category	public.app-category.games
+build	v720896	2.1.0	main=b1dd4840edfdceac71d6676aa5f8a238	subsdk0=c781dd63daf0ddcdb9975da50a198f93	sdk=2aef2cffb104ee7c9e212fd2f4c731e9
+package	v720896
+shader_versions	v720896
+modules	main subsdk0 sdk
+romfs_marker	Data/sharedassets0.assets.resS
+zip_store	.assets:.bundle:.dat:.ress:.metallib
+mem_reserve	0x140000000
+mem_alias	0x118000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+sys_resource	0x1000000
+shader_groups	/Data/=data
+shader_note	METAL GEAR SOLID 2: Sons of Liberty - Master Collection Version shaders
+depth_mode	zero
