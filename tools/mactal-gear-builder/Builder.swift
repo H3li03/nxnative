@@ -390,6 +390,132 @@ struct MGS4BuilderView: View {
 }
 
 
+
+struct MGS1BuilderView: View {
+    let onBack: () -> Void
+    @StateObject private var builder = Builder()
+    @AppStorage("mactal.mgs1.repo") private var repo = ""
+    @AppStorage("mactal.mgs1.work") private var work = NSHomeDirectory() + "/MGS1-Native"
+    @AppStorage("mactal.mgs1.keys") private var keys = ""
+    @AppStorage("mactal.mgs1.base") private var base = ""
+    @AppStorage("mactal.mgs1.update") private var update = ""
+    @AppStorage("mactal.mgs1.target") private var target = "1"
+    @AppStorage("mactal.mgs1.setup") private var setupComplete = false
+    @State private var confirm = false
+    @State private var didPrompt = false
+
+    private func chooseProject() {
+        let panel = NSOpenPanel()
+        panel.title = "Select MGS1 project folder"
+        panel.prompt = "Select folder"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url {
+            let root = url.path
+            let destination = url.appendingPathComponent("nxnative").path
+            builder.prepareMGS1(work: root, repo: destination) { ok in
+                if ok { work = root; repo = destination; setupComplete = true }
+            }
+        }
+    }
+
+    private func validFile(_ path: String, ext: String? = nil) -> Bool {
+        var dir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &dir), !dir.boolValue else { return false }
+        return ext == nil || URL(fileURLWithPath: path).pathExtension.lowercased() == ext
+    }
+
+    private var valid: Bool {
+        !work.isEmpty &&
+        FileManager.default.fileExists(atPath: repo + "/scripts/build_ipa_from_nsp.py") &&
+        validFile(keys) && validFile(base, ext: "nsp") &&
+        (update.isEmpty || (validFile(update, ext: "nsp") && update != base))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "gamecontroller.fill").font(.largeTitle)
+                Text("MGS1 Native Builder").font(.largeTitle.bold())
+                Spacer()
+                Button("Back to games") { onBack() }.disabled(builder.running)
+            }.padding(16).modifier(BuilderGlass())
+            Text("Build native macOS and iOS/iPadOS applications using your MGS1 game files.")
+                .foregroundStyle(.secondary)
+            HSplitView {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Button("Select project folder & download sources…") { chooseProject() }
+                        Button("Update repository") {
+                            builder.prepareMGS1(work: work, repo: repo) { ok in
+                                if ok { setupComplete = true }
+                            }
+                        }.disabled(repo.isEmpty || !FileManager.default.fileExists(atPath: repo + "/.git"))
+                        FileSlot(title: "Repository", hint: "MGS1 branch, set automatically", folder: true, path: $repo)
+                        FileSlot(title: "Workspace", hint: "MGS1 build outputs", folder: true, path: $work)
+                        FileSlot(title: "Production keys", hint: "Choose your prod.keys", folder: false, path: $keys)
+                        FileSlot(title: "MGS1 base game", hint: "Choose your MGS1 NSP", folder: false, path: $base)
+                        FileSlot(title: "MGS1 update (optional)", hint: "Choose the MGS1 update NSP", folder: false, path: $update)
+                        Picker("Target", selection: $target) {
+                            Text("macOS").tag("1")
+                            Text("iOS / iPadOS").tag("2")
+                            Text("Both").tag("3")
+                        }.pickerStyle(.segmented)
+                        Text("Original / HD (4×) is selected in the built game's launcher. Shader corrections are generated during the regular game build.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text("MGS1 uses its own source branch and workspace; MGS4 settings and files are separate.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }.padding(4).disabled(builder.running)
+                }.frame(minWidth: 340, idealWidth: 390)
+                VStack(alignment: .leading) {
+                    HStack {
+                        Label("BUILD CONSOLE", systemImage: "terminal")
+                            .font(.system(.headline, design: .monospaced))
+                            .foregroundStyle(Color(red: 0.30, green: 1.0, blue: 0.46))
+                        Spacer()
+                        Button("Copy log") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(builder.output, forType: .string)
+                        }
+                    }
+                    Console(text: builder.output)
+                        .background(Color(red: 0.015, green: 0.045, blue: 0.025).opacity(0.94), in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.green.opacity(0.35), lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    HStack {
+                        if builder.running { ProgressView().controlSize(.small) }
+                        Text(builder.status)
+                        Spacer()
+                        Button("Open workspace") {
+                            if FileManager.default.fileExists(atPath: work) {
+                                NSWorkspace.shared.open(URL(fileURLWithPath: work))
+                            }
+                        }
+                        Button("Build") { confirm = true }
+                            .keyboardShortcut(.defaultAction).disabled(!valid || builder.running)
+                    }
+                }.padding(12).modifier(BuilderGlass()).frame(minWidth: 420)
+            }
+        }
+        .padding(20).frame(minWidth: 850, minHeight: 640)
+        .background { WindowGlass().ignoresSafeArea() }
+        .onAppear {
+            if !didPrompt && (!setupComplete || !FileManager.default.fileExists(atPath: repo + "/scripts/build_ipa_from_nsp.py")) {
+                didPrompt = true
+                DispatchQueue.main.async { chooseProject() }
+            }
+        }
+        .confirmationDialog("Build MGS1? Existing outputs may be replaced.", isPresented: $confirm, titleVisibility: .visible) {
+            Button("Start build") {
+                builder.startMGS1(repo: repo, work: work, target: target, keys: keys, base: base, update: update)
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+}
+
 struct MacTalGearHome: View {
     @State private var selected = ""
     @State private var wipGame = ""
