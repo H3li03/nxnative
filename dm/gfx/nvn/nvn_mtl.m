@@ -15480,10 +15480,19 @@ static void draw_(const p_draw *dw, const p_draw_idx *di) {
                     float uv[2]; memcpy(uv, quad + i * 20 + 12, 8);
                     float u = (i & 1) ? 320.f / 1536.f : 0.f;
                     float v = (i & 2) ? 256.f / 1024.f : 0.f;
+                    if (getenv("DM_MGS1_TRACE")) {
+                        const char *path = getenv("DM_MGS1_TRACE_FILE");
+                        static unsigned uv_seen;
+                        if (path && uv_seen < 128) {
+                            ++uv_seen;
+                            FILE *f = fopen(path, "a");
+                            if (f) { fprintf(f, "MGS1 quad: vertex=%d uv=%g,%g expected=%g,%g\n", i, uv[0], uv[1], u, v); fclose(f); }
+                        }
+                    }
                     if (!(fabsf(uv[0] - u) < 0.00001f && fabsf(uv[1] - v) < 0.00001f)) match = 0;
                     uv[0] *= mgs1_factor; uv[1] *= mgs1_factor; memcpy(quad + i * 20 + 12, uv, 8);
                 }
-                if (match) {
+                if (match && !getenv("DM_MGS1_NO_COMPOSITOR_SCALE")) {
                     id<MTLBuffer> ab; arena_at at = arena_take(sizeof quad, &ab);
                     memcpy(at.cpu, quad, sizeof quad);
                     enc_r_vbuf(en, VB_SLOT(0), at.gpu);
