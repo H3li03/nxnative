@@ -74,6 +74,7 @@ def build(gid, patched, control):
 
     def shown(cond, n):
         if cond == 'always': return True
+        if cond == 'mgs1:apple': return str(g.id).upper() == '0100C1301A9C2000'
         if cond == 'mgs4:apple':
             return (
                 platform in ('mac', 'ios')
