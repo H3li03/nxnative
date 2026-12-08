@@ -226,8 +226,11 @@ def graphics(ctx):
                   'ea2e7f292809088b090940b9081140b9200dca1a010dcb1a'),
     ):
         ctx.site(site, original)
-    _temporary_heap(ctx, 0x35630, 0x52aaf015, 0x52aba815)
-    _temporary_heap(ctx, 0x35650, 0x52a04815, 0x52a10015)
+    # Dedicated experimental build: fixed expanded budget, all resolutions.
+    ctx.site(0x3EEF8, '0400a652')  # mov w4,#0x30000000
+    ctx.put(0x35630, [0x52b2c015], 'MGS2 Extreme parent heap 2400 MiB')
+    ctx.put(0x35650, [0x52a20015], 'MGS2 Extreme scratch heap 256 MiB')
+    ctx.put(0x3EEF8, [0x52ac0004], 'MGS2 Extreme NVN pool 1536 MiB')
     _mode_record(ctx)
     _window_crop(ctx)
     _normalization(ctx, 0x15270, 0x52A89408)
