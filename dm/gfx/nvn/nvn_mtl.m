@@ -15371,10 +15371,11 @@ static void draw_(const p_draw *dw, const p_draw_idx *di) {
     int mgs1_probe = !strcmp(DM_GAME_ID, "0100C1301A9C2000") && mgs1_factor > 1 &&
         pr->sh[0] && !strncmp(pr->sh[0]->key, "cb8e86c8248a185a", 16) &&
         tw == 1536 && th == 1024 && S.has_vp && S.vp[0][0] == 0 && S.vp[0][1] == 0 &&
-        (S.vp[0][2] == 320 || S.vp[0][2] == 256) && S.vp[0][3] == 256 && R.has_sc && !S.rast_discard &&
-        ((R.sc.x == 0 && R.sc.y == 0 && R.sc.w == S.vp[0][2] && R.sc.h == 256) ||
-         (S.vp[0][2] == 320 && R.sc.x == 235 && R.sc.y == 16 && R.sc.w == 69 && R.sc.h == 52 &&
-          pr->sh[1] && !strcmp(pr->sh[1]->key, "a0eb2a2905cb408a_b")));
+        (S.vp[0][2] == 320 || S.vp[0][2] == 256 || S.vp[0][2] == 384) &&
+        S.vp[0][3] == 256 && R.has_sc && !S.rast_discard &&
+        R.sc.x >= 0 && R.sc.y >= 0 && R.sc.w > 0 && R.sc.h > 0 &&
+        (long)R.sc.x + R.sc.w <= S.vp[0][2] &&
+        (long)R.sc.y + R.sc.h <= 256;
     // Diagnostic only: suppress one suspected feedback shader at a time.
     const char *mgs1_skip_fs = getenv("DM_MGS1_SKIP_FS");
     if (mgs1_probe && mgs1_skip_fs && pr->sh[1] &&
