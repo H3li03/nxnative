@@ -186,14 +186,14 @@ class Instructions(unittest.TestCase):
             self.u.hook_del(stop)
         self.assertEqual(self.u.reg_read(arm.UC_ARM64_REG_PC), target)
 
-    def test_temporary_heap_only_expands_for_4k(self):
+    def test_temporary_heap_only_expands_for_1440p_and_4k(self):
         for dimensions in LARGER + FALLBACK:
             for site, original, expanded in ((0x35630, 0x57800000, 0x5D400000),
                                              (0x35650, 0x02400000, 0x08000000)):
                 with self.subTest(dimensions=dimensions, site=hex(site)):
                     self.prepare(dimensions)
                     before = self.snapshot()
-                    before[arm.UC_ARM64_REG_X21] = expanded if dimensions == (3840, 2160) else original
+                    before[arm.UC_ARM64_REG_X21] = expanded if dimensions in ((2560, 1440), (3840, 2160)) else original
                     self.execute(site, HOOKS[site])
                     self.assertEqual(self.snapshot(), before)
 
