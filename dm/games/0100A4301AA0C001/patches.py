@@ -256,6 +256,32 @@ def _antialiasing(ctx):
     code.finish(0xA8B4, 0xA8B8, 'MGS2 experimental native MSAA selection')
 
 
+def _motion_trails(ctx):
+    # Hide only the two identified geometric effects, not framebuffer blur.
+    # Preserve the original flag operations unless the host explicitly selects Off.
+    sites = (
+        (0x3CEBD0, 0x12127529, 0x32140529),  # Afterimage: set 0x3000
+        (0x58FBB4, 0x1213794A, 0x3214014A),  # Stage Blur: retain hidden buffer
+        (0x58FDFC, 0x12137929, 0x32140129),  # Stage Blur: hide active primitive
+    )
+    for site, original, hidden in sites:
+        ctx.site(site, original.to_bytes(4, 'little').hex())
+    for site, original, hidden in sites:
+        code = _Stub(ctx)
+        code.save()
+        code.emit(ADRP(16, code.start + 4 * len(code.words), ctx.state))
+        code.emit(0xB9411611)  # ldr w17,[x16,#0x114]
+        code.emit(0x5100062F)  # sub w15,w17,#1
+        code.branch('original', 15, nonzero=True)
+        code.emit(hidden)
+        code.branch('restore')
+        code.label('original')
+        code.emit(original)
+        code.label('restore')
+        code.restore()
+        code.finish(site, site + 4, 'MGS2 experimental geometric motion trails visibility')
+
+
 def graphics(ctx):
     # Check every hook and the allocation consumer before emitting any change.
     # A same-ID executable with different instructions fails the build explicitly.
@@ -291,6 +317,7 @@ def graphics(ctx):
     _shadow_targets(ctx)
     ctx.site(0xA8B4, 'e51a4129')
     _antialiasing(ctx)
+    _motion_trails(ctx)
     _mode_record(ctx)
     _window_crop(ctx)
     _normalization(ctx, 0x15270, 0x52A89408)

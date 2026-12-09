@@ -369,7 +369,7 @@ static void install_fps_state(module_t *m) {
         if (strcmp(m->name, "main") || strcmp(m->build_id, DM_MGS2_MAIN_BUILD) ||
             !dm_mgs2_program(DM_GAME_ID, getenv("DM_PROGRAM")))
             die("%s: MGS2 graphics capability does not match the reviewed program/build", m->name);
-        if (m->fps_state_off > m->size || m->size - m->fps_state_off < 0x114)
+        if (m->fps_state_off > m->size || m->size - m->fps_state_off < 0x118)
             die("%s: MGS2 graphics state page out of range", m->name);
         g_mgs2_graphics = 1;
         g_mgs2_frame_rate = m->mgs2_frame_rate;
@@ -406,6 +406,12 @@ void dm_fps_state_apply(void) {
         else if (aa && strcmp(aa, "2")) LOG("[RED] MGS2: invalid MSAA selection; keeping original");
         memcpy(dm_fps_state + 0x110, &aa_mode, sizeof aa_mode);
         LOG("MGS2: requested MSAA %s", aa_mode == 1 ? "OFF" : aa_mode == 3 ? "4x" : "original 2x");
+        const char *trails = getenv("DM_MGS2_MOTION_TRAILS");
+        uint32_t trails_off = trails && !strcmp(trails, "0");
+        if (trails && strcmp(trails, "0") && strcmp(trails, "1"))
+            LOG("[RED] MGS2: invalid motion trails selection; keeping original");
+        memcpy(dm_fps_state + 0x114, &trails_off, sizeof trails_off);
+        LOG("MGS2: requested motion trails %s", trails_off ? "OFF" : "original");
         const char *shadow = getenv("DM_MGS2_SHADOW_RESOLUTION");
         uint32_t shadow_size = 2048;
         if (shadow && !strcmp(shadow, "512")) shadow_size = 512;
