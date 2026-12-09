@@ -15321,7 +15321,11 @@ static int mgs2_separable_draw(NvProg *pr, const p_draw *dw, const p_draw_idx *d
         enabled = e && !strcmp(e, "1") && (!soft || !strcmp(soft, "1")) && !strcmp(DM_GAME_ID, "0100A4301AA0C001");
         MLOG("[MGS2-SEPARABLE] diagnostic: env=%s soft=%s enabled=%d", e ? e : "(unset)", soft ? soft : "(unset)", enabled);
     }
-    static unsigned candidates;
+    static unsigned candidates, target_reports;
+    if (enabled && pr && R.has_rt && R.rt.n && R.rt.color[0] && (R.rt.color[0]->serial == 32 || (R.rt.color[0]->d.width == 2048 && R.rt.color[0]->d.height == 2048)) && target_reports < 40) {
+        ++target_reports;
+        MLOG("[MGS2-SEPARABLE] target probe: serial=%llu vs=%s fs=%s indexed=%d count=%d prim=%d", (unsigned long long)R.rt.color[0]->serial, pr->sh[0] ? pr->sh[0]->key : "-", pr->sh[1] ? pr->sh[1]->key : "-", di != NULL, dw ? dw->count : -1, dw ? dw->prim : -1);
+    }
     int candidate = enabled && pr && pr->sh[1] && !strcmp(pr->sh[1]->key, "02d69cde00fb6953_b");
     int report = candidate && ++candidates <= 5;
     if (report) MLOG("[MGS2-SEPARABLE] candidate vs=%s indexed=%d count=%d prim=%d rt=%d serial=%llu blend=%d depth=%d/%d stencil=%d cull=%d mask=%x sc=%d,%d %dx%d", pr->sh[0] ? pr->sh[0]->key : "-", di != NULL, dw ? dw->count : -1, dw ? dw->prim : -1, R.has_rt ? R.rt.n : 0, (unsigned long long)(R.has_rt && R.rt.color[0] ? R.rt.color[0]->serial : 0), S.color.blend_en, S.ds.dt, S.ds.dw, S.ds.st, S.poly.cull, (unsigned)S.chmask.mask, R.sc.x, R.sc.y, R.sc.w, R.sc.h);
