@@ -202,6 +202,27 @@ def _temporary_heap(ctx, site, original, expanded):
     code.finish(site, site + 4, 'MGS2 experimental 1440p/4K temporary heap capacity')
 
 
+def _shadow_targets(ctx):
+    # Fixed experimental 2048 profile; only the three confirmed table indices.
+    code = _Stub(ctx)
+    code.save()
+    for index, label in ((0x16, 'full'), (0x17, 'half'), (0x18, 'full')):
+        code.emit(0xD100000F | (index << 10) | (19 << 5))  # sub x15,x19,#index
+        code.branch(label, 15, wide=True)
+    code.branch('restore')
+    code.label('full')
+    code.emit(0x52810000)  # mov w0,#2048
+    code.branch('height')
+    code.label('half')
+    code.emit(0x52808000)  # mov w0,#1024
+    code.label('height')
+    code.emit(0x2A0003E1)  # mov w1,w0
+    code.label('restore')
+    code.restore()
+    code.emit(0x294012E3)  # original ldp w3,w4,[x23]
+    code.finish(0xA8AC, 0xA8B0, 'MGS2 experimental shadow targets 2048/1024/2048')
+
+
 def graphics(ctx):
     # Check every hook and the allocation consumer before emitting any change.
     # A same-ID executable with different instructions fails the build explicitly.
@@ -226,8 +247,13 @@ def graphics(ctx):
                   'ea2e7f292809088b090940b9081140b9200dca1a010dcb1a'),
     ):
         ctx.site(site, original)
-    _temporary_heap(ctx, 0x35630, 0x52aaf015, 0x52aba815)
-    _temporary_heap(ctx, 0x35650, 0x52a04815, 0x52a10015)
+    # Dedicated experimental build: fixed expanded budget, all resolutions.
+    ctx.site(0x3EEF8, '0400a652')  # mov w4,#0x30000000
+    ctx.put(0x35630, [0x52b2c015], 'MGS2 Extreme parent heap 2400 MiB')
+    ctx.put(0x35650, [0x52a20015], 'MGS2 Extreme scratch heap 256 MiB')
+    ctx.put(0x3EEF8, [0x52ac0004], 'MGS2 Extreme NVN pool 1536 MiB')
+    ctx.site(0xA8AC, 'e3124029')
+    _shadow_targets(ctx)
     _mode_record(ctx)
     _window_crop(ctx)
     _normalization(ctx, 0x15270, 0x52A89408)

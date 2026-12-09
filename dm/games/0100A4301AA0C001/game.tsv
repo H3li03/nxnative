@@ -11,10 +11,10 @@ shader_versions	v720896
 modules	main subsdk0 sdk
 romfs_marker	us/movie/_bp/p050_05_m03/p050_05_m03.mp4
 zip_store	.dat:.mp4:.sdx:.wav:.metallib
-mem_reserve	0x140000000
+mem_reserve	0x200000000
 mem_alias	0x88000000
 mem_stack	0x10000000
-app_pool	0xCD500000
+app_pool	0x140000000
 sys_resource	0x1000000
 shader_groups	/textures/=textures /assets/=assets /us/=us /eu/=eu /EngineSupport/=enginesupport /Misc/=misc
 shader_note	METAL GEAR SOLID 2: Sons of Liberty - Master Collection Version shaders
