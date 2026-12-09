@@ -418,7 +418,7 @@ struct MGS4BuilderView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Image(systemName: "gamecontroller.fill").font(.largeTitle)
-                Text("MGS4 Native Builder 1.2").font(.largeTitle.bold())
+                Text("MGS4 Native Builder").font(.largeTitle.bold())
                 Spacer()
                 Button("Back to games") { onBack() }.disabled(builder.running)
             }.padding(16).modifier(BuilderGlass())
