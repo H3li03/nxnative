@@ -188,6 +188,25 @@ if [ ! -x "$py" ]; then
     else echo "Python 3.14 not found."; exit 1
     fi
 fi
+# Rebuild only a stale extractor, keeping the checked-out binary intact after this build.
+nx="dm/tools/nx_extract_bin/nx_extract"
+if [ -f dm/tools/nx_extract/Program.cs ] && [ -f dm/tools/nx_extract/nx_extract.csproj ]; then
+    want=$(cat dm/tools/nx_extract/Program.cs dm/tools/nx_extract/nx_extract.csproj | shasum -a 256 | cut -c1-16)
+    got=$("$nx" --source-sha 2>/dev/null || true)
+    if [ "$got" != "$want" ]; then
+        echo "=== REBUILDING NX_EXTRACT ($got -> $want) ==="
+        command -v dotnet >/dev/null || { echo "Install Microsoft .NET SDK 10: brew install --cask dotnet-sdk"; exit 1; }
+        backup=$(mktemp -d)
+        cp -p "$nx" "$backup/nx_extract"
+        restore_extractor() {
+            cp -p "$backup/nx_extract" "$nx"
+            rm -rf "$backup"
+        }
+        trap restore_extractor EXIT
+        bash dm/tools/native_tools.sh nx_extract
+        [ "$("$nx" --source-sha)" = "$want" ] || { echo "Extractor source check failed"; exit 1; }
+    fi
+fi
 input="$work/.mactal-mgs1-input"
 mkdir -p "$input" "$work/build"
 if [ ! -f "$input/.mactal-owned" ]; then
@@ -286,6 +305,25 @@ if [ ! -x "$py" ]; then
     if [ -x "$work/.venv/bin/python" ]; then py="$work/.venv/bin/python"
     elif command -v python3.14 >/dev/null 2>&1; then py="$(command -v python3.14)"
     else echo "Python 3.14 not found."; exit 1
+    fi
+fi
+# Rebuild only a stale extractor, keeping the checked-out binary intact after this build.
+nx="dm/tools/nx_extract_bin/nx_extract"
+if [ -f dm/tools/nx_extract/Program.cs ] && [ -f dm/tools/nx_extract/nx_extract.csproj ]; then
+    want=$(cat dm/tools/nx_extract/Program.cs dm/tools/nx_extract/nx_extract.csproj | shasum -a 256 | cut -c1-16)
+    got=$("$nx" --source-sha 2>/dev/null || true)
+    if [ "$got" != "$want" ]; then
+        echo "=== REBUILDING NX_EXTRACT ($got -> $want) ==="
+        command -v dotnet >/dev/null || { echo "Install Microsoft .NET SDK 10: brew install --cask dotnet-sdk"; exit 1; }
+        backup=$(mktemp -d)
+        cp -p "$nx" "$backup/nx_extract"
+        restore_extractor() {
+            cp -p "$backup/nx_extract" "$nx"
+            rm -rf "$backup"
+        }
+        trap restore_extractor EXIT
+        bash dm/tools/native_tools.sh nx_extract
+        [ "$("$nx" --source-sha)" = "$want" ] || { echo "Extractor source check failed"; exit 1; }
     fi
 fi
 input="$work/.mactal-mgs2-input"
@@ -540,8 +578,7 @@ struct MGS1BuilderView: View {
     }
 
     private var validationMessage: String? {
-        if work.isEmpty || !FileManager.default.fileExists(atPath: work) { return "Select a workspace folder." }
-        if !FileManager.default.fileExists(atPath: repo + "/scripts/build_ipa_from_nsp.py") { return "Select project folder & download sources, or choose the correct repository." }
+        if work.isEmpty { return "Select a workspace folder." }
         if !validFile(keys) { return "Select prod.keys." }
         if !validFile(base, ext: "nsp") { return "Select MGS1 base (NSP or NSZ)." }
         if !validFile(update, ext: "nsp") { return "Select MGS1 update (NSP or NSZ)." }
@@ -628,7 +665,21 @@ struct MGS1BuilderView: View {
         }
         .confirmationDialog("Build MGS1? Existing outputs may be replaced.", isPresented: $confirm, titleVisibility: .visible) {
             Button("Start build") {
-                builder.startMGS1(repo: repo, work: work, target: target, keys: keys, base: base, update: update)
+                let root = work
+                do {
+                    try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+                } catch {
+                    builder.output = error.localizedDescription
+                    return
+                }
+                let destination = repo.isEmpty ? URL(fileURLWithPath: root).appendingPathComponent("nxnative").path : repo
+                builder.prepareMGS1(work: root, repo: destination) { ok in
+                    if ok {
+                        repo = destination
+                        setupComplete = true
+                        builder.startMGS1(repo: destination, work: root, target: target, keys: keys, base: base, update: update)
+                    }
+                }
             }
             Button("Cancel", role: .cancel) {}
         }
