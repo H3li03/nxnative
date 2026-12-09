@@ -31,6 +31,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 cp "$HERE/MacTalGear.icns" "$APP/Contents/Resources/MacTalGear.icns"
+# Remove Finder metadata and resource forks before signing the generated bundle.
+xattr -cr "$APP"
 codesign --force --sign - "$APP"
 rm -f "$ZIP"
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
