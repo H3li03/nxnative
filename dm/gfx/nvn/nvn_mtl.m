@@ -15319,24 +15319,29 @@ static int mgs2_separable_draw(NvProg *pr, const p_draw *dw, const p_draw_idx *d
     if (enabled < 0) {
         const char *e = getenv("DM_MGS2_SHADOW_SEPARABLE"), *soft = getenv("DM_MGS2_SOFT_SHADOWS");
         enabled = e && !strcmp(e, "1") && (!soft || !strcmp(soft, "1")) && !strcmp(DM_GAME_ID, "0100A4301AA0C001");
+        MLOG("[MGS2-SEPARABLE] diagnostic: env=%s soft=%s enabled=%d", e ? e : "(unset)", soft ? soft : "(unset)", enabled);
     }
+    static unsigned candidates;
+    int candidate = enabled && pr && pr->sh[1] && !strcmp(pr->sh[1]->key, "02d69cde00fb6953_b");
+    int report = candidate && ++candidates <= 5;
+    if (report) MLOG("[MGS2-SEPARABLE] candidate vs=%s indexed=%d count=%d prim=%d rt=%d serial=%llu blend=%d depth=%d/%d stencil=%d cull=%d mask=%x sc=%d,%d %dx%d", pr->sh[0] ? pr->sh[0]->key : "-", di != NULL, dw ? dw->count : -1, dw ? dw->prim : -1, R.has_rt ? R.rt.n : 0, (unsigned long long)(R.has_rt && R.rt.color[0] ? R.rt.color[0]->serial : 0), S.color.blend_en, S.ds.dt, S.ds.dw, S.ds.st, S.poly.cull, (unsigned)S.chmask.mask, R.sc.x, R.sc.y, R.sc.w, R.sc.h);
     if (!enabled || !pr || !pr->sh[0] || !pr->sh[1] || !dw || di || dw->ind || dw->count != 4 ||
         dw->instances != 1 || dw->first || dw->base_instance || dw->prim != 5 ||
         strcmp(pr->sh[0]->key, "8abce0ac5ef9622b_b") || strcmp(pr->sh[1]->key, "02d69cde00fb6953_b") ||
         !R.has_rt || R.rt.n != 1 || !R.rt.color[0] || R.rt.color[0]->serial != 32 ||
         S.color.blend_en || S.ds.dt || S.ds.dw || S.ds.st || S.poly.cull || S.tf_on || S.rast_discard ||
-        S.chmask.mask != 0xffffffffu || !R.has_sc || R.sc.x || R.sc.y || g_vis_counting || g_geo_program) return 0;
+        S.chmask.mask != 0xffffffffu || !R.has_sc || R.sc.x || R.sc.y || g_vis_counting || g_geo_program) { if (report) MLOG("[MGS2-SEPARABLE] fallback: draw state"); return 0; }
     uint64_t ser; int lv, sl; rt_sub(&R.rt, 0, &ser, &lv, &sl);
-    if (lv || sl || R.rt.has_cview[0]) return 0;
+    if (lv || sl || R.rt.has_cview[0]) { if (report) MLOG("[MGS2-SEPARABLE] fallback: target view"); return 0; }
     int tid = (int)(bound_tex(1, 0) & 0xfffff);
     os_unfair_lock_lock(&g_rmu);
     tex_t source = tid > 0 && tid < g_ntreg && g_treg[tid].ok ? g_treg[tid].t : (tex_t){0};
     os_unfair_lock_unlock(&g_rmu);
-    if (source.serial != 31) return 0;
+    if (source.serial != 31) { if (report) MLOG("[MGS2-SEPARABLE] fallback: source serial=%llu", (unsigned long long)source.serial); return 0; }
     const tex_t *target = R.rt.color[0];
     unsigned w = target->d.width, h = target->d.height, sh = source.d.height;
     if (!w || w != h || source.d.width != sh || (sh != h && sh != 2*h) ||
-        R.sc.w != (int)w-1 || R.sc.h != (int)h-1) return 0;
+        R.sc.w != (int)w-1 || R.sc.h != (int)h-1) { if (report) MLOG("[MGS2-SEPARABLE] fallback: dimensions source=%ux%u target=%ux%u", source.d.width, sh, w, h); return 0; }
     static id<MTLComputePipelineState> hp, vp;
     static id<MTL4ArgumentTable> ha, va;
     static id<MTLTexture> mid, result;
@@ -15367,7 +15372,7 @@ static int mgs2_separable_draw(NvProg *pr, const p_draw *dw, const p_draw_idx *d
     if (!src || !dst || src.pixelFormat != MTLPixelFormatRGBA8Unorm || dst.pixelFormat != MTLPixelFormatRGBA8Unorm ||
         src.textureType != MTLTextureType2D || dst.textureType != MTLTextureType2D ||
         src.width != sh || src.height != sh || dst.width != w || dst.height != h ||
-        src.sampleCount != 1 || dst.sampleCount != 1 || !gsb_host_ok(target, dst)) return 0;
+        src.sampleCount != 1 || dst.sampleCount != 1 || !gsb_host_ok(target, dst)) { if (report) MLOG("[MGS2-SEPARABLE] fallback: Metal texture compatibility"); return 0; }
     if (g_blit) { enc_b_end(g_blit); g_blit = nil; }
     res_add(src); res_add(dst); res_commit(); ser_gate();
     id<MTL4ComputeCommandEncoder> ce = enc_c_begin(NULL);
