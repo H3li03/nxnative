@@ -63,3 +63,4 @@ DM_MGS4_TEXTURE_QUALITY	choice	default=Game Default,0=Low,1=Medium,2=High,3=High
 DM_MGS4_TEXTURE_SOURCE	choice	default=Game Default,original=Original Textures,upscaled=Switch Upscaled Textures	default	mgs4:apple	Textures	Texture Source	Select PC original textures or Switch upscaled textures.	level=basic
 DM_MGS4_VFX_QUALITY	choice	default=Game Default,0=Low,1=Medium,2=High,3=Highest	default	mgs4:apple	Visual Effects	Effects quality	Applies to all VFX groups.
 DM_MGS2_SOFT_SHADOWS	toggle	-	1	program-fixups:0100A4301AA0C001:MGS2_GRAPHICS	Shadows	Soft shadows	Gaussian projector filtering using a bundled Metal shader. Disable to retain the original filter.	level=basic
+DM_MGS2_SHADOW_RESOLUTION	choice	512=Original (512),1024=High (1024),2048=Ultra (2048),4096=Extreme (4096)	2048	program-fixups:0100A4301AA0C001:MGS2_GRAPHICS	Shadows	Shadow resolution	Native shadow target size. Extreme is experimental; memory budgets are selected automatically.	level=basic
