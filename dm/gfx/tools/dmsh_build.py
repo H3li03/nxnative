@@ -319,6 +319,27 @@ def ps_libraries(key, msl, full, bindings):
     plain source, each with a red line. A library a shader does not get is removed (a stale one of an earlier build), and the host draws without it. → what the reflection says of them.
     Raises CalledProcessError when the plain source does not compile"""
     targets = [(t, d) for t, d in (('mac', out), ('ios', IOSOUT)) if d and t in TARGETS]
+    if key == '02d69cde00fb6953':
+        # Build the optional projector variant for each platform, from its generated MSL.
+        uv = 'select(_189, float2(0.0), isnan(_189))'
+        sample = ('dm_bs(spvDescriptorSet0.fp_t_tcb_8.sample(spvDescriptorSet0.fp_t_tcb_8Smplr, ' + uv +
+                  '), spvDescriptorSet0.dm_border, 0u, spvDescriptorSet0.fp_t_tcb_8, spvDescriptorSet0.fp_t_tcb_8Smplr_w, ' + uv + ').xyzw')
+        needle = 'float4 _52 = ' + sample + ';'
+        if full.count(needle) != 1:
+            raise ValueError('MGS2 projector source changed: cannot safely build soft shadows')
+        tap = sample.replace(uv, 'dm_shadow_uv')
+        replacement = ('float4 _52 = float4(0.0);\n'
+                       'const float dm_shadow_w[5] = {0.2270270270, 0.1945945946, 0.1216216216, 0.0540540541, 0.0162162162};\n'
+                       'float2 dm_shadow_step = 1.5 / float2(spvDescriptorSet0.fp_t_tcb_8.get_width(), spvDescriptorSet0.fp_t_tcb_8.get_height());\n'
+                       'for (int sy = -4; sy <= 4; ++sy) for (int sx = -4; sx <= 4; ++sx) {\n'
+                       'float2 dm_shadow_uv = ' + uv + ' + float2(sx, sy) * dm_shadow_step;\n'
+                       '_52 += (' + tap + ') * dm_shadow_w[abs(sx)] * dm_shadow_w[abs(sy)];\n}')
+        variant = os.path.join(w, key + '_soft.metal')
+        try:
+            with open(variant, 'w') as f: f.write(full.replace(needle, replacement))
+            for t, d in targets: MTL.compile(t, variant, os.path.join(d, key + '_soft.metallib'))
+        finally:
+            if os.path.exists(variant): os.unlink(variant)
     def drop(*suffixes):
         for _, d in targets:
             for s in suffixes:
