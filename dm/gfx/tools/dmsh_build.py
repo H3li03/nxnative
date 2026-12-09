@@ -340,6 +340,43 @@ def ps_libraries(key, msl, full, bindings):
             for t, d in targets: MTL.compile(t, variant, os.path.join(d, key + '_soft.metallib'))
         finally:
             if os.path.exists(variant): os.unlink(variant)
+    if key == '02d69cde00fb6953':
+        # Experimental separable kernels, packaged alongside the proven 9x9 fallback.
+        # The intermediate has destination width and source height.
+        source = r"""
+#include <metal_stdlib>
+using namespace metal;
+constant float shadow_weights[5] = {0.2270270270, 0.1945945946, 0.1216216216, 0.0540540541, 0.0162162162};
+kernel void mgs2_shadow_horizontal(texture2d<float, access::sample> src [[texture(0)]],
+                                   texture2d<float, access::write> dst [[texture(1)]],
+                                   uint2 p [[thread_position_in_grid]]) {
+    if (p.x >= dst.get_width() || p.y >= dst.get_height()) return;
+    constexpr sampler sm(coord::normalized, address::repeat, filter::linear);
+    float2 uv = (float2(p) + 0.5f) / float2(dst.get_width(), dst.get_height());
+    float4 v = float4(0);
+    for (int i = -4; i <= 4; ++i)
+        v += src.sample(sm, uv + float2(1.5f * i / src.get_width(), 0), level(0)) * shadow_weights[abs(i)];
+    dst.write(v, p);
+}
+kernel void mgs2_shadow_vertical(texture2d<float, access::sample> src [[texture(0)]],
+                                 texture2d<float, access::write> dst [[texture(1)]],
+                                 uint2 p [[thread_position_in_grid]]) {
+    if (p.x >= dst.get_width() || p.y >= dst.get_height()) return;
+    constexpr sampler sm(coord::normalized, address::repeat, filter::linear);
+    float2 uv = (float2(p) + 0.5f) / float2(dst.get_width(), dst.get_height());
+    float4 v = float4(0);
+    for (int i = -4; i <= 4; ++i)
+        v += src.sample(sm, uv + float2(0, 1.5f * i / src.get_height()), level(0)) * shadow_weights[abs(i)];
+    dst.write(v, p);
+}
+"""
+        variant = os.path.join(w, key + '_separable.metal')
+        try:
+            with open(variant, 'w') as f: f.write(source)
+            for t, d in targets:
+                MTL.compile(t, variant, os.path.join(d, key + '_separable.metallib'))
+        finally:
+            if os.path.exists(variant): os.unlink(variant)
     def drop(*suffixes):
         for _, d in targets:
             for s in suffixes:
