@@ -6721,6 +6721,35 @@ static NvShader *shader_load(NSString *pc, int stage, int layer) {
     id<MTLLibrary> lib = lib_from_file(lp, &e);
     if (!lib || !j) { MLOG("[RED] failed to load shader %s: %s", pc.UTF8String, e ? e.localizedDescription.UTF8String : "no reflection json"); return nil; }
     if (![j[@"chain"] isEqual:@DMSH_CHAIN]) { MLOG("[RED] shader %s has translation chain version %s, but this host expects %s", pc.UTF8String, [[j[@"chain"] description] UTF8String], DMSH_CHAIN); return nil; }
+    // Experimental MGS2 projector filter. Keep the original library on any failure.
+    const char *soft = getenv("DM_MGS2_SOFT_SHADOWS");
+    if (stage == 1 && soft && !strcmp(soft, "1") &&
+        !strcmp(DM_GAME_ID, "0100A4301AA0C001") && [pc isEqualToString:@"02d69cde00fb6953_b"]) {
+        const char *srcpath = getenv("DM_MGS2_SHADOW_MSL");
+        NSString *src = srcpath ? [NSString stringWithContentsOfFile:@(srcpath) encoding:NSUTF8StringEncoding error:nil] : nil;
+        NSString *uv = @"select(_189, float2(0.0), isnan(_189))";
+        NSString *sample = @"dm_bs(spvDescriptorSet0.fp_t_tcb_8.sample(spvDescriptorSet0.fp_t_tcb_8Smplr, select(_189, float2(0.0), isnan(_189))), spvDescriptorSet0.dm_border, 0u, spvDescriptorSet0.fp_t_tcb_8, spvDescriptorSet0.fp_t_tcb_8Smplr_w, select(_189, float2(0.0), isnan(_189))).xyzw";
+        NSString *needle = [NSString stringWithFormat:@"float4 _52 = %@;", sample];
+        if (src && [[src componentsSeparatedByString:needle] count] == 2) {
+            NSString *tap = [sample stringByReplacingOccurrencesOfString:uv withString:@"dm_shadow_uv"];
+            NSString *replacement = [NSString stringWithFormat:
+                @"float4 _52 = float4(0.0);\n"
+                 "    const float dm_shadow_w[5] = {0.2270270270, 0.1945945946, 0.1216216216, 0.0540540541, 0.0162162162};\n"
+                 "    float2 dm_shadow_step = 1.5 / float2(spvDescriptorSet0.fp_t_tcb_8.get_width(), spvDescriptorSet0.fp_t_tcb_8.get_height());\n"
+                 "    for (int sy = -4; sy <= 4; ++sy) for (int sx = -4; sx <= 4; ++sx) {\n"
+                 "        float2 dm_shadow_uv = %@ + float2(sx, sy) * dm_shadow_step;\n"
+                 "        _52 += (%@) * dm_shadow_w[abs(sx)] * dm_shadow_w[abs(sy)];\n"
+                 "    }", uv, tap];
+            NSString *modified = [src stringByReplacingOccurrencesOfString:needle withString:replacement];
+            NSError *se = nil;
+            id<MTLLibrary> filtered = dev_lib(modified, &se);
+            if (filtered && [filtered newFunctionWithName:j[@"entry"]]) {
+                NSData *bytes = [modified dataUsingEncoding:NSUTF8StringEncoding];
+                lib = lib_tag(filtered, lib_digest(bytes.bytes, bytes.length));
+                MLOG("[MGS2-SOFT] Gaussian projector enabled (9x9, source texel step 1.5)");
+            } else MLOG("[MGS2-SOFT] compile failed, original retained: %s", se ? se.localizedDescription.UTF8String : "missing entry");
+        } else MLOG("[MGS2-SOFT] source missing or unexpected; original retained");
+    }
     if (layer && !j[@"entry_layer"]) { MLOG("[RED] vertex shader %s has no layer entry points", pc.UTF8String); return nil; }
     NvShader *o = [NvShader new]; o->gs_loc = o->lay_loc = -1;
     if (stage == NVN_RT_RESOURCE_STAGE && [j[@"rt"] isKindOfClass:NSDictionary.class]) o->rtMetadata = [j[@"rt"] copy];
