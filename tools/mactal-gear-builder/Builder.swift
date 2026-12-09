@@ -179,10 +179,8 @@ git submodule update --init --recursive
 git log -1 --oneline
 test -f scripts/build_ipa_from_nsp.py
 [ -f "$MGS1_BASE" ] && [ -f "$MGS1_KEYS" ] || { echo "Select a valid MGS1 NSP and prod.keys"; exit 1; }
-if [ -n "$MGS1_UPDATE" ]; then
-    [ -f "$MGS1_UPDATE" ] || { echo "Selected update NSP not found"; exit 1; }
-    [ "$MGS1_BASE" != "$MGS1_UPDATE" ] || { echo "Base and update must be different files"; exit 1; }
-fi
+[ -f "$MGS1_UPDATE" ] || { echo "Select the required MGS1 update NSP"; exit 1; }
+[ "$MGS1_BASE" != "$MGS1_UPDATE" ] || { echo "Base and update must be different files"; exit 1; }
 py="$repo/.venv/bin/python"
 if [ ! -x "$py" ]; then
     if [ -x "$work/.venv/bin/python" ]; then py="$work/.venv/bin/python"
@@ -198,7 +196,7 @@ if [ ! -f "$input/.mactal-owned" ]; then
 fi
 rm -f "$input/MGS1-base.nsp" "$input/MGS1-update.nsp"
 ln -s "$MGS1_BASE" "$input/MGS1-base.nsp"
-if [ -n "$MGS1_UPDATE" ]; then ln -s "$MGS1_UPDATE" "$input/MGS1-update.nsp"; fi
+ln -s "$MGS1_UPDATE" "$input/MGS1-update.nsp"
 if [ "$MGS1_TARGET" = 1 ] || [ "$MGS1_TARGET" = 3 ]; then
     echo "=== BUILDING MGS1 FOR MACOS ==="
     "$py" scripts/build_ipa_from_nsp.py "$input" --keys "$MGS1_KEYS" --title-id 0100C1301A9C2000 --work-dir "$work/build" --provisional --keep-extracted --progress lines --platform mac-app --app-name "Metal Gear Solid" --no-prebake -o "$work/MGS1.app"
@@ -270,10 +268,8 @@ test -f dm/games/0100A4301AA0C000/game.tsv
 test -f dm/games/0100A4301AA0C001/patches.py
 [ -f "$MGS2_BASE" ] && [ -f "$MGS2_UPDATE" ] && [ -f "$MGS2_KEYS" ] || { echo "Select base, update 2.1.0 and prod.keys"; exit 1; }
 [ "$MGS2_BASE" != "$MGS2_UPDATE" ] || { echo "Base and update must be different files"; exit 1; }
-if [ -n "$MGS2_DLC" ]; then
-    [ -f "$MGS2_DLC" ] || { echo "Selected DLC NSP not found"; exit 1; }
-    [ "$MGS2_DLC" != "$MGS2_BASE" ] && [ "$MGS2_DLC" != "$MGS2_UPDATE" ] || { echo "DLC must be a different file"; exit 1; }
-fi
+[ -f "$MGS2_DLC" ] || { echo "Select the required MGS2 DLC NSP"; exit 1; }
+[ "$MGS2_DLC" != "$MGS2_BASE" ] && [ "$MGS2_DLC" != "$MGS2_UPDATE" ] || { echo "DLC must be a different file"; exit 1; }
 case "$MGS2_TARGET" in 1|2|3) ;; *) echo "Choose macOS, iOS or Both"; exit 1;; esac
 py="$repo/.venv/bin/python"
 if [ ! -x "$py" ]; then
@@ -294,7 +290,7 @@ for name in MGS2-base.nsp MGS2-update.nsp MGS2-dlc.nsp; do
 done
 ln -s "$MGS2_BASE" "$input/MGS2-base.nsp"
 ln -s "$MGS2_UPDATE" "$input/MGS2-update.nsp"
-if [ -n "$MGS2_DLC" ]; then ln -s "$MGS2_DLC" "$input/MGS2-dlc.nsp"; fi
+ln -s "$MGS2_DLC" "$input/MGS2-dlc.nsp"
 # Do not use --provisional: exact-version graphics fixes live in the registered gameplay profile.
 # --program 0 packs the original Konami menu plus the MGS2 program 1.
 if [ "$MGS2_TARGET" = 1 ] || [ "$MGS2_TARGET" = 3 ]; then
@@ -529,7 +525,7 @@ struct MGS1BuilderView: View {
         !work.isEmpty &&
         FileManager.default.fileExists(atPath: repo + "/scripts/build_ipa_from_nsp.py") &&
         validFile(keys) && validFile(base, ext: "nsp") &&
-        (update.isEmpty || (validFile(update, ext: "nsp") && update != base))
+        validFile(update, ext: "nsp") && update != base
     }
 
     var body: some View {
@@ -555,7 +551,7 @@ struct MGS1BuilderView: View {
                         FileSlot(title: "Workspace", hint: "MGS1 build outputs", folder: true, path: $work)
                         FileSlot(title: "Production keys", hint: "Choose your prod.keys", folder: false, path: $keys)
                         FileSlot(title: "MGS1 base game", hint: "Choose your MGS1 NSP", folder: false, path: $base)
-                        FileSlot(title: "MGS1 update (optional)", hint: "Choose the MGS1 update NSP", folder: false, path: $update)
+                        FileSlot(title: "MGS1 update", hint: "Choose the MGS1 update NSP", folder: false, path: $update)
                         Picker("Target", selection: $target) {
                             Text("macOS").tag("1")
                             Text("iOS / iPadOS").tag("2")
@@ -659,7 +655,7 @@ struct MGS2BuilderView: View {
         FileManager.default.fileExists(atPath: repo + "/dm/games/0100A4301AA0C001/patches.py") &&
         validFile(keys) && validFile(base, ext: "nsp") && validFile(update, ext: "nsp") &&
         base != update &&
-        (dlc.isEmpty || (validFile(dlc, ext: "nsp") && dlc != base && dlc != update))
+        validFile(dlc, ext: "nsp") && dlc != base && dlc != update
     }
 
     var body: some View {
@@ -686,7 +682,7 @@ struct MGS2BuilderView: View {
                         FileSlot(title: "Production keys", hint: "Choose your prod.keys", folder: false, path: $keys)
                         FileSlot(title: "MGS2 base game", hint: "Choose your MGS2 base NSP", folder: false, path: $base)
                         FileSlot(title: "MGS2 update 2.1.0 (required)", hint: "Choose the MGS2 v720896 update NSP", folder: false, path: $update)
-                        FileSlot(title: "MGS2 DLC (optional)", hint: "Choose an additional DLC NSP", folder: false, path: $dlc)
+                        FileSlot(title: "MGS2 DLC", hint: "Choose the required DLC NSP", folder: false, path: $dlc)
                         Picker("Target", selection: $target) {
                             Text("macOS").tag("1")
                             Text("iOS / iPadOS").tag("2")
