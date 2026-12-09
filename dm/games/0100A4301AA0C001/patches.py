@@ -182,6 +182,9 @@ def _temporary_heap(ctx, site, original, expanded):
     code = _Stub(ctx)
     code.save()
     code.emit(ADRP(16, code.start + 4 * len(code.words), ctx.state))
+    code.emit(0xB9410E0F)  # ldr w15,[x16,#0x10c]
+    code.emit(0x514005EF)  # sub w15,w15,#1,lsl #12 (4096)
+    code.branch('expand', 15)
     code.emit(0xB9410611)  # ldr w17,[x16,#0x104]
     code.emit(0xB9410210)  # ldr w16,[x16,#0x100]
     for width, height in ((1920, 1080), (2560, 1440), (3840, 2160)):
@@ -203,7 +206,7 @@ def _temporary_heap(ctx, site, original, expanded):
 
 
 def _shadow_targets(ctx):
-    # Fixed experimental 2048 profile; only the three confirmed table indices.
+    # Selected shadow profile; only the three confirmed table indices.
     code = _Stub(ctx)
     code.save()
     for index, label in ((0x16, 'full'), (0x17, 'half'), (0x18, 'full')):
@@ -211,16 +214,24 @@ def _shadow_targets(ctx):
         code.branch(label, 15, wide=True)
     code.branch('restore')
     code.label('full')
-    code.emit(0x52810000)  # mov w0,#2048
+    code.emit(ADRP(16, code.start + 4 * len(code.words), ctx.state))
+    code.emit(0xB9410E10)  # ldr w16,[x16,#0x10c]
+    code.branch('restore', 16)
+    code.emit(0x2A1003E0)  # mov w0,w16
     code.branch('height')
     code.label('half')
-    code.emit(0x52808000)  # mov w0,#1024
+    code.emit(ADRP(16, code.start + 4 * len(code.words), ctx.state))
+    code.emit(0xB9410E10)
+    code.branch('restore', 16)
+    code.emit(0x5108020F)  # sub w15,w16,#512
+    code.branch('restore', 15)
+    code.emit(0x53017E00)  # lsr w0,w16,#1
     code.label('height')
     code.emit(0x2A0003E1)  # mov w1,w0
     code.label('restore')
     code.restore()
     code.emit(0x294012E3)  # original ldp w3,w4,[x23]
-    code.finish(0xA8AC, 0xA8B0, 'MGS2 experimental shadow targets 2048/1024/2048')
+    code.finish(0xA8AC, 0xA8B0, 'MGS2 selectable shadow targets')
 
 
 def graphics(ctx):
