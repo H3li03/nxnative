@@ -22,6 +22,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>MacTal Gear Builder</string>
     <key>CFBundleDisplayName</key><string>MacTal Gear Builder</string>
+    <key>CFBundleIconFile</key><string>MacTalGear.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>1.1</string>
     <key>CFBundleVersion</key><string>11</string>
@@ -29,6 +30,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+cp "$HERE/MacTalGear.icns" "$APP/Contents/Resources/MacTalGear.icns"
 codesign --force --sign - "$APP"
 rm -f "$ZIP"
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
