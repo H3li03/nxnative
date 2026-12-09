@@ -184,7 +184,7 @@ def _temporary_heap(ctx, site, original, expanded):
     code.emit(ADRP(16, code.start + 4 * len(code.words), ctx.state))
     code.emit(0xB9410611)  # ldr w17,[x16,#0x104]
     code.emit(0xB9410210)  # ldr w16,[x16,#0x100]
-    for width, height in ((2560, 1440), (3840, 2160)):
+    for width, height in ((1920, 1080), (2560, 1440), (3840, 2160)):
         next_pair = f'heap_next_{height}'
         code.emit(0x5100000F | (width << 10) | (16 << 5))
         code.branch(next_pair, 15, nonzero=True)
@@ -247,11 +247,13 @@ def graphics(ctx):
                   'ea2e7f292809088b090940b9081140b9200dca1a010dcb1a'),
     ):
         ctx.site(site, original)
-    # Dedicated experimental build: fixed expanded budget, all resolutions.
-    ctx.site(0x3EEF8, '0400a652')  # mov w4,#0x30000000
-    ctx.put(0x35630, [0x52b2c015], 'MGS2 Extreme parent heap 2400 MiB')
-    ctx.put(0x35650, [0x52a20015], 'MGS2 Extreme scratch heap 256 MiB')
-    ctx.put(0x3EEF8, [0x52ac0004], 'MGS2 Extreme NVN pool 1536 MiB')
+    # HD shadow targets need extra capacity even at stock display resolution.
+    # Keep a conservative baseline for HD shadows; select the tested Extreme
+    # budgets automatically for higher internal resolutions.
+    ctx.site(0x3EEF8, '0400a652')
+    _temporary_heap(ctx, 0x35630, 0x52ABA815, 0x52b2c015)
+    _temporary_heap(ctx, 0x35650, 0x52A10015, 0x52a20015)
+    _temporary_heap(ctx, 0x3EEF8, 0x52A80004, 0x52ac0004)
     ctx.site(0xA8AC, 'e3124029')
     _shadow_targets(ctx)
     _mode_record(ctx)
