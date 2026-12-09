@@ -655,6 +655,12 @@ NVN(nvnTextureInitialize, NVNboolean, NVNtexture *t, const NVNtextureBuilder *b)
     if (s->pool) vpool_taken(s->pool);
     o->mem = s->pool && s->pool->mem ? s->pool->mem + s->off : NULL;
     o->serial = nvn_new_serial(); mtl_tex_init(o);
+    if (mgs2_shadow_trace()) {
+        static _Atomic unsigned announced;
+        if (!atomic_exchange(&announced, 1)) LOG("[MGS2-SHADOW] enabled game=%s", DM_GAME_ID);
+        if (o->serial >= 31 && o->serial <= 33)
+            LOG("[MGS2-SHADOW] candidate init ser=%llu %ux%u fmt=%#x flags=%#x", (unsigned long long)o->serial, o->d.width, o->d.height, o->d.format, o->d.flags);
+    }
     if (mgs2_render_trace()) { static _Atomic unsigned count; if (atomic_fetch_add(&count, 1) < 4096) mgs2_trace_texture("init", o, s->pkg_data != NULL); }
     {   // DM_NVN_TEXINFO=WxH also logs every texture of that size as it is initialized (render targets included): which ones share storage, and how their descriptions differ
         static int ti = -1; static uint32_t tw, th;
@@ -4005,6 +4011,11 @@ static void region_image(const tex_t *t, unsigned layer0, const NVNcopyRegion *r
     else { *layer = layer0 + (unsigned)(r->zoffset + z); *slice = 0; }
 }
 static void write_texels(const tex_t *t, const view_t *v, const NVNcopyRegion *r, const uint8_t *src, size_t row, size_t img) {
+    if (mgs2_shadow_trace() && t && r && t->serial >= 31 && t->serial <= 33) {
+        static _Atomic unsigned count[3];
+        if (atomic_fetch_add(&count[t->serial - 31], 1) < 128)
+            LOG("[MGS2-SHADOW] CPU write ser=%llu region=%d,%d,%d %dx%dx%d row=%zu image=%zu", (unsigned long long)t->serial, r->xoffset, r->yoffset, r->zoffset, r->width, r->height, r->depth, row, img);
+    }
     if (!t->mem) { LOG("[RED] WriteTexels: texture has no storage"); return; }
     int bw, bh, bpb = nvn_fmt_bpb(t->d.format, &bw, &bh);
     if (!bpb) { ONCE_LOG("[RED] WriteTexels: unknown format %#x", t->d.format); return; }
