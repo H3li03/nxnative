@@ -622,6 +622,20 @@ static int mgs2_render_trace(void) {
         (!strcmp(DM_GAME_ID, "0100A4301AA0C001") ||
          (!strcmp(DM_GAME_ID, "0100A4301AA0C000") && p && !strcmp(p, "1")));
 }
+static int mgs2_shadow_trace(void) {
+    const char *e = getenv("DM_MGS2_SHADOW_TRACE");
+    const char *p = getenv("DM_PROGRAM");
+    return e && !strcmp(e, "1") &&
+        (!strcmp(DM_GAME_ID, "0100A4301AA0C001") ||
+         (!strcmp(DM_GAME_ID, "0100A4301AA0C000") && p && !strcmp(p, "1")));
+}
+static unsigned long long mgs2_shadow_serial(const NVNtexture *t) {
+    return t ? (unsigned long long)CTX(t)->serial : 0;
+}
+static int mgs2_shadow_candidate(const NVNtexture *t) {
+    unsigned long long ser = mgs2_shadow_serial(t);
+    return ser >= 31 && ser <= 33;
+}
 static void mgs2_trace_texture(const char *kind, const tex_t *o, int packaged) {
     if (!o) return;
     LOG("[MGS2-RT] %s ser=%llu %ux%ux%u fmt=%#x flags=%#x samples=%d levels=%u pool=%p off=%#llx size=%#llx packaged=%d",
@@ -1483,6 +1497,12 @@ NVN(nvnCommandBufferSetRenderTargets, void, NVNcommandBuffer *c, int n, const NV
             if (dt) mgs2_trace_texture("depth", CTX(dt), -1);
         }
     }
+    if (mgs2_shadow_trace()) {
+        for (int i = 0; ct && i < n; i++) if (mgs2_shadow_candidate(ct[i]))
+            LOG("[MGS2-SHADOW] cb=%p color slot=%d ser=%llu", (void *)c, i, mgs2_shadow_serial(ct[i]));
+        if (mgs2_shadow_candidate(dt))
+            LOG("[MGS2-SHADOW] cb=%p depth ser=%llu", (void *)c, mgs2_shadow_serial(dt));
+    }
     p_set_rt *r = REC_SNAP(c, OP_SET_RT, p_set_rt, n + 1); r->n = n;
     for (int i = 0; i < n; i++) { r->color[i] = ct ? tex_snap(r, SNAP_OFF(p_set_rt), i, ct[i], (uint64_t)__builtin_return_address(0)) : NULL; copy_view(&r->cview[i], &r->has_cview[i], cv ? cv[i] : NULL); }
     r->depth = tex_snap(r, SNAP_OFF(p_set_rt), n, dt, (uint64_t)__builtin_return_address(0)); copy_view(&r->dview, &r->has_dview, dv);
@@ -1515,6 +1535,8 @@ static int slots_bound(const char *what, int st, int first, int n, int slots) {
 NVN(nvnCommandBufferSetViewports, void, NVNcommandBuffer *c, int first, int n, const float *v) {
     if (slots_fit(0, first, n, 16) != n) { LOG("[RED] SetViewports first=%d n=%d", first, n); return; }
     if (mgs2_render_trace() && n > 0) { static _Atomic unsigned count; if (atomic_fetch_add(&count, 1) < 2048) LOG("[MGS2-RT] viewport first=%d n=%d xywh=%g,%g,%g,%g", first, n, v[0], v[1], v[2], v[3]); }
+    if (mgs2_shadow_trace() && n > 0 && v[2] == v[3])
+        LOG("[MGS2-SHADOW] cb=%p viewport first=%d xywh=%g,%g,%g,%g", (void *)c, first, v[0], v[1], v[2], v[3]);
     if (g_rec_compact && first >= 0) { uint8_t *q = crec(c, OPC_VIEWPORTS, (uint32_t)first | (uint32_t)n << 8 | (uint32_t)(((dev_t_ *)CB(c)->dev)->origin + 1) << 16, 16 * (size_t)n); memcpy(q, v, 16 * (size_t)n); return; }
     p_viewports *r = REC(c, OP_VIEWPORTS, p_viewports); r->first = first; r->n = n;
     for (int i = 0; i < n; i++) memcpy(r->v[i], v + 4 * i, 16);
@@ -1522,6 +1544,8 @@ NVN(nvnCommandBufferSetViewports, void, NVNcommandBuffer *c, int first, int n, c
 }
 NVN(nvnCommandBufferSetScissor, void, NVNcommandBuffer *c, int x, int y, int w, int h) {
     if (mgs2_render_trace()) { static _Atomic unsigned count; if (atomic_fetch_add(&count, 1) < 2048) LOG("[MGS2-RT] scissor xywh=%d,%d,%d,%d", x, y, w, h); }
+    if (mgs2_shadow_trace() && w == h)
+        LOG("[MGS2-SHADOW] cb=%p scissor xywh=%d,%d,%d,%d", (void *)c, x,y,w,h);
     if (g_rec_compact && (unsigned)x < 0x10000 && (unsigned)y < 0x10000 && (unsigned)w < 0x10000 && (unsigned)h < 0x10000) {
         uint16_t v[4] = {(uint16_t)x, (uint16_t)y, (uint16_t)w, (uint16_t)h}; memcpy(crec(c, OPC_SCISSOR, 0, 8), v, 8); return;
     }
@@ -1721,6 +1745,9 @@ static p_copy_b2t *rec_copy(NVNcommandBuffer *c, uint32_t op) {
 }
 NVN(nvnCommandBufferCopyBufferToTexture, void, NVNcommandBuffer *c, NVNbufferAddress src, const NVNtexture *t, const NVNtextureView *v,
     const NVNcopyRegion *r, int flags) {
+    if (mgs2_shadow_trace() && mgs2_shadow_candidate(t))
+        LOG("[MGS2-SHADOW] cb=%p buffer upload ser=%llu", (void *)c, mgs2_shadow_serial(t));
+
     p_copy_b2t *o = rec_copy(c, OP_COPY_B2T); o->src = src; o->tex = tex_snap(o, SNAP_OFF(p_copy_b2t), 0, t, (uint64_t)__builtin_return_address(0)); copy_view(&o->view, &o->has_view, v); o->r = *r; o->flags = flags;
     if (o->tex) mtl_tex_gpu_written(o->tex);
 }
@@ -1737,6 +1764,9 @@ NVN(nvnCommandBufferClearTextureui, void, NVNcommandBuffer *c, const NVNtexture 
 }
 NVN(nvnCommandBufferCopyTextureToTexture, void, NVNcommandBuffer *c, const NVNtexture *s, const NVNtextureView *sv, const NVNcopyRegion *sr,
     const NVNtexture *d, const NVNtextureView *dv, const NVNcopyRegion *dr, int flags) {
+    if (mgs2_shadow_trace() && (mgs2_shadow_candidate(s) || mgs2_shadow_candidate(d)))
+        LOG("[MGS2-SHADOW] cb=%p copy srcSer=%llu dstSer=%llu", (void *)c, mgs2_shadow_serial(s), mgs2_shadow_serial(d));
+
     p_copy_t2t *o = REC_SNAP(c, OP_COPY_T2T, p_copy_t2t, 2); o->src = tex_snap(o, SNAP_OFF(p_copy_t2t), 0, s, (uint64_t)__builtin_return_address(0)); o->dst = tex_snap(o, SNAP_OFF(p_copy_t2t), 1, d, (uint64_t)__builtin_return_address(0));
     copy_view(&o->sv, &o->has_sv, sv); copy_view(&o->dv, &o->has_dv, dv); o->sr = *sr; o->dr = *dr; o->flags = flags;
     if (o->dst) mtl_tex_gpu_written(o->dst);
