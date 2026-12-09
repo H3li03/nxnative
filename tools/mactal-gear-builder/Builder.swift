@@ -763,7 +763,12 @@ struct MacTalGearHome: View {
             } else {
                 VStack(spacing: 18) {
                     VStack(spacing: 8) {
-                        Image(systemName: "gamecontroller.fill").font(.system(size: 44))
+                        Image(nsImage: NSApplication.shared.applicationIconImage)
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFit()
+                            .frame(width: 72, height: 72)
+                            .accessibilityHidden(true)
                         Text("MacTal Gear Builder 1.1").font(.system(size: 30, weight: .bold))
                         Text("SELECT YOUR GAME").font(.system(.headline, design: .monospaced))
                             .foregroundStyle(.secondary)
