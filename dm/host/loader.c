@@ -369,7 +369,7 @@ static void install_fps_state(module_t *m) {
         if (strcmp(m->name, "main") || strcmp(m->build_id, DM_MGS2_MAIN_BUILD) ||
             !dm_mgs2_program(DM_GAME_ID, getenv("DM_PROGRAM")))
             die("%s: MGS2 graphics capability does not match the reviewed program/build", m->name);
-        if (m->fps_state_off > m->size || m->size - m->fps_state_off < DM_MGS2_STATE_FPS + sizeof(uint32_t))
+        if (m->fps_state_off > m->size || m->size - m->fps_state_off < 0x110)
             die("%s: MGS2 graphics state page out of range", m->name);
         g_mgs2_graphics = 1;
         g_mgs2_frame_rate = m->mgs2_frame_rate;
@@ -399,6 +399,16 @@ void dm_fps_state_apply(void) {
         else if (requested_fps)
             LOG("[RED] MGS2: native render-cadence stub is absent; keeping scene cadence");
         memcpy(dm_fps_state + DM_MGS2_STATE_FPS, &render_fps, sizeof render_fps);
+        const char *shadow = getenv("DM_MGS2_SHADOW_RESOLUTION");
+        uint32_t shadow_size = 2048;
+        if (shadow && !strcmp(shadow, "512")) shadow_size = 512;
+        else if (shadow && !strcmp(shadow, "1024")) shadow_size = 1024;
+        else if (shadow && !strcmp(shadow, "4096")) shadow_size = 4096;
+        else if (shadow && strcmp(shadow, "2048"))
+            LOG("[RED] MGS2: invalid shadow resolution; using 2048");
+        memcpy(dm_fps_state + 0x10c, &shadow_size, sizeof shadow_size);
+        LOG("MGS2: shadow resolution %u (secondary %u)", shadow_size, shadow_size == 512 ? 512 : shadow_size / 2);
+
         // Graphics-only state must not tell the generic pacer that this game
         // has a host-controlled simulation step. Its original timing stays active.
         float target = 0;
