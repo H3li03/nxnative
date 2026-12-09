@@ -41,7 +41,7 @@ DM_METAL_HUD	toggle	-	0	always	Performance	Performance HUD
 
 DM_MGS2_RESOLUTION	choice	720=1280x720 (Original),1080=1920x1080,1440=2560x1440,2160=3840x2160	720	program-fixups:0100A4301AA0C001:MGS2_GRAPHICS	Display & Frame Rate	Internal resolution	Experimental native rendering. Higher resolutions use more GPU time and memory; gameplay and effects still need validation.	level=basic
 DM_MGS2_RENDER_FPS	choice	original=Original (per scene),30=30 fps,60=60 fps gameplay	original	program-fixups:0100A4301AA0C001:MGS2_FRAME_RATE	Display & Frame Rate	Render frame rate	Experimental native render cadence. The engine's simulation mode is preserved; sequences requiring 30 fps stay at 30. Gameplay timing and effects still need validation.	level=basic
-DM_MGS2_VSYNC	toggle	-	1	program:0100A4301AA0C001&platform:mac	Display & Frame Rate	VSync	Synchronizes display presentation. The game's own frame rate and simulation timing are preserved.	level=basic
+DM_MGS2_VSYNC	toggle	-	1	program:0100A4301AA0C001	Display & Frame Rate	VSync	Synchronizes display presentation. The game's own frame rate and simulation timing are preserved.	level=basic
 DM_MGS2_ANISOTROPY	choice	original=Game Default,1=1x,2=2x,4=4x,8=8x,16=16x	original	program:0100A4301AA0C001	Graphics Quality	Anisotropic filtering	Filters eligible mipmapped color textures. Game assets, nearest-filtered surfaces and single-level textures retain their original detail.	level=basic
 
 DM_MGS4_RESOLUTION	choice	1080=1920x1080,1440=2560x1440,2160=3840x2160	1080	mgs4:apple	Display & Frame Rate	Rendering resolution	Native rendering and swap chain resolution. Higher resolutions use more GPU memory.	level=basic
@@ -62,3 +62,4 @@ DM_MGS4_SHADOW_SAMPLES	choice	default=Game Default,4=4,7=7	default	mgs4:apple	Sh
 DM_MGS4_TEXTURE_QUALITY	choice	default=Game Default,0=Low,1=Medium,2=High,3=Highest	default	mgs4:apple	Textures	Texture quality	Applies to supported texture groups.
 DM_MGS4_TEXTURE_SOURCE	choice	default=Game Default,original=Original Textures,upscaled=Switch Upscaled Textures	default	mgs4:apple	Textures	Texture Source	Select PC original textures or Switch upscaled textures.	level=basic
 DM_MGS4_VFX_QUALITY	choice	default=Game Default,0=Low,1=Medium,2=High,3=Highest	default	mgs4:apple	Visual Effects	Effects quality	Applies to all VFX groups.
+DM_MGS2_SOFT_SHADOWS	toggle	-	1	program-fixups:0100A4301AA0C001:MGS2_GRAPHICS	Shadows	Soft shadows	Gaussian projector filtering using a bundled Metal shader. Disable to retain the original filter.	level=basic
