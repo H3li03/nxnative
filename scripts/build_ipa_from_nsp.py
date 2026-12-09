@@ -669,7 +669,7 @@ def nsz_source(p, tmp):
     """The path of p to give nsz -D. nsz takes only a lowercase extension (anything else it skips and exits 0 with no output) and resolves a symlink before looking, so a name in capitals
     goes as a hard link with a lowercase extension in tmp, or as a copy where there can be none (another volume, exFAT). The limit is nsz's own, in its PathTools.isCompressedGame"""
     src = p.resolve()
-    if p.suffix == p.suffix.lower(): return src
+    if src.name == p.stem + p.suffix.lower(): return src
     (tmp / 'source').mkdir()
     lower = tmp / 'source' / (p.stem + p.suffix.lower())
     try: os.link(src, lower)
