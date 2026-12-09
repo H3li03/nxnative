@@ -234,6 +234,28 @@ def _shadow_targets(ctx):
     code.finish(0xA8AC, 0xA8B0, 'MGS2 selectable shadow targets')
 
 
+def _antialiasing(ctx):
+    code = _Stub(ctx)
+    code.emit(0x29411AE5)  # original ldp w5,w6,[x23,#8]
+    code.save()
+    code.emit(0x510004AF)  # sub w15,w5,#1
+    code.branch('eligible', 15)
+    code.emit(0x510008AF)  # sub w15,w5,#2
+    code.branch('restore', 15, nonzero=True)
+    code.label('eligible')
+    code.emit(ADRP(16, code.start + 4 * len(code.words), ctx.state))
+    code.emit(0xB9411211)  # ldr w17,[x16,#0x110]
+    code.emit(0x5100062F)  # sub w15,w17,#1 (off)
+    code.branch('apply', 15)
+    code.emit(0x51000E2F)  # sub w15,w17,#3 (4x)
+    code.branch('restore', 15, nonzero=True)
+    code.label('apply')
+    code.emit(0x51000625)  # sub w5,w17,#1
+    code.label('restore')
+    code.restore()
+    code.finish(0xA8B4, 0xA8B8, 'MGS2 experimental native MSAA selection')
+
+
 def graphics(ctx):
     # Check every hook and the allocation consumer before emitting any change.
     # A same-ID executable with different instructions fails the build explicitly.
@@ -267,6 +289,8 @@ def graphics(ctx):
     _temporary_heap(ctx, 0x3EEF8, 0x52A80004, 0x52ac0004)
     ctx.site(0xA8AC, 'e3124029')
     _shadow_targets(ctx)
+    ctx.site(0xA8B4, 'e51a4129')
+    _antialiasing(ctx)
     _mode_record(ctx)
     _window_crop(ctx)
     _normalization(ctx, 0x15270, 0x52A89408)

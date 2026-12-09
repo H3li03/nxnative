@@ -369,7 +369,7 @@ static void install_fps_state(module_t *m) {
         if (strcmp(m->name, "main") || strcmp(m->build_id, DM_MGS2_MAIN_BUILD) ||
             !dm_mgs2_program(DM_GAME_ID, getenv("DM_PROGRAM")))
             die("%s: MGS2 graphics capability does not match the reviewed program/build", m->name);
-        if (m->fps_state_off > m->size || m->size - m->fps_state_off < 0x110)
+        if (m->fps_state_off > m->size || m->size - m->fps_state_off < 0x114)
             die("%s: MGS2 graphics state page out of range", m->name);
         g_mgs2_graphics = 1;
         g_mgs2_frame_rate = m->mgs2_frame_rate;
@@ -399,6 +399,13 @@ void dm_fps_state_apply(void) {
         else if (requested_fps)
             LOG("[RED] MGS2: native render-cadence stub is absent; keeping scene cadence");
         memcpy(dm_fps_state + DM_MGS2_STATE_FPS, &render_fps, sizeof render_fps);
+        const char *aa = getenv("DM_MGS2_AA");
+        uint32_t aa_mode = 0;
+        if (aa && !strcmp(aa, "off")) aa_mode = 1;
+        else if (aa && !strcmp(aa, "4")) aa_mode = 3;
+        else if (aa && strcmp(aa, "2")) LOG("[RED] MGS2: invalid MSAA selection; keeping original");
+        memcpy(dm_fps_state + 0x110, &aa_mode, sizeof aa_mode);
+        LOG("MGS2: requested MSAA %s", aa_mode == 1 ? "OFF" : aa_mode == 3 ? "4x" : "original 2x");
         const char *shadow = getenv("DM_MGS2_SHADOW_RESOLUTION");
         uint32_t shadow_size = 2048;
         if (shadow && !strcmp(shadow, "512")) shadow_size = 512;
