@@ -5,10 +5,10 @@ OUT="$HERE/dist"
 if [ "$#" -gt 0 ]; then OUT="$1"; fi
 mkdir -p "$OUT"
 APP="$OUT/MacTal Gear Builder.app"
-ZIP="$OUT/MacTal-Gear-Builder-v1.0-arm64.zip"
+ZIP="$OUT/MacTal-Gear-Builder-v1.1-arm64.zip"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-echo "Compiling MacTal Gear Builder 1.0 (Apple Silicon)..."
+echo "Compiling MacTal Gear Builder 1.1 (Apple Silicon)..."
 xcrun swiftc -O -parse-as-library -target arm64-apple-macos14.0 \
     -framework SwiftUI -framework AppKit -framework UniformTypeIdentifiers \
     "$HERE/Builder.swift" -o "$APP/Contents/MacOS/MacTalGearBuilder"
@@ -23,8 +23,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleName</key><string>MacTal Gear Builder</string>
     <key>CFBundleDisplayName</key><string>MacTal Gear Builder</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>1.1</string>
+    <key>CFBundleVersion</key><string>11</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

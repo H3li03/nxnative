@@ -213,6 +213,104 @@ echo "=== MGS1 BUILD FINISHED ==="
             activity: "Building MGS1", success: "MGS1 build complete")
     }
 
+
+    // MGS2 is a separate source checkout. Program 0 is the Konami collection menu;
+    // its game.tsv packs Program 1 (the gameplay executable and its graphics fixups).
+    func prepareMGS2(work: String, repo: String, completion: @escaping (Bool) -> Void) {
+        guard !running else { return }
+        var env = ProcessInfo.processInfo.environment
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        env["PATH"] = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:" + (env["PATH"] ?? "")
+        let script = #"""
+set -euo pipefail
+repo="$1"
+url="https://github.com/H3li03/nxnative.git"
+branch="mgs2-iOS-Mac-native"
+if [ -e "$repo" ] || [ -L "$repo" ]; then
+    [ -d "$repo/.git" ] || { echo "Existing folder is not a Git checkout: $repo"; exit 1; }
+    origin=$(git -C "$repo" remote get-url origin)
+    case "$origin" in "$url"|https://github.com/H3li03/nxnative|git@github.com:H3li03/nxnative.git) ;; *) echo "Unexpected origin: $origin"; exit 1;; esac
+    [ "$(git -C "$repo" branch --show-current)" = "$branch" ] || { echo "Wrong branch; choose a different project folder."; exit 1; }
+    [ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ] || { echo "Local tracked changes detected; update manually."; exit 1; }
+    git -C "$repo" pull --ff-only origin "$branch"
+else
+    git clone --progress --single-branch --branch "$branch" "$url" "$repo"
+fi
+git -C "$repo" submodule update --init --recursive --progress
+git -C "$repo" log -1 --oneline
+test -f "$repo/scripts/build_ipa_from_nsp.py"
+test -f "$repo/dm/games/0100A4301AA0C000/game.tsv"
+test -f "$repo/dm/games/0100A4301AA0C001/patches.py"
+"""#
+        run(arguments: ["-c", script, "setup", repo], directory: work, env: env,
+            activity: "Preparing MGS2 project", success: "MGS2 project ready", completion: completion)
+    }
+
+    func startMGS2(repo: String, work: String, target: String, keys: String, base: String, update: String, dlc: String) {
+        guard !running else { return }
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/share/dotnet:/usr/bin:/bin:/usr/sbin:/sbin:" + (env["PATH"] ?? "")
+        env["PYTHONUNBUFFERED"] = "1"
+        for (k, v) in [
+            "MGS2_WORK": work, "MGS2_KEYS": keys, "MGS2_BASE": base,
+            "MGS2_UPDATE": update, "MGS2_DLC": dlc, "MGS2_TARGET": target
+        ] { env[k] = v }
+        let script = #"""
+set -euo pipefail
+repo="$PWD"
+work="$MGS2_WORK"
+test "$(git branch --show-current)" = "mgs2-iOS-Mac-native" || { echo "Wrong MGS2 repository branch"; exit 1; }
+test -z "$(git status --porcelain --untracked-files=no)" || { echo "Local tracked changes detected; update manually."; exit 1; }
+echo "=== UPDATING MGS2 SOURCES ==="
+git pull --ff-only origin mgs2-iOS-Mac-native
+git submodule update --init --recursive
+git log -1 --oneline
+test -f scripts/build_ipa_from_nsp.py
+test -f dm/games/0100A4301AA0C000/game.tsv
+test -f dm/games/0100A4301AA0C001/patches.py
+[ -f "$MGS2_BASE" ] && [ -f "$MGS2_UPDATE" ] && [ -f "$MGS2_KEYS" ] || { echo "Select base, update 2.1.0 and prod.keys"; exit 1; }
+[ "$MGS2_BASE" != "$MGS2_UPDATE" ] || { echo "Base and update must be different files"; exit 1; }
+if [ -n "$MGS2_DLC" ]; then
+    [ -f "$MGS2_DLC" ] || { echo "Selected DLC NSP not found"; exit 1; }
+    [ "$MGS2_DLC" != "$MGS2_BASE" ] && [ "$MGS2_DLC" != "$MGS2_UPDATE" ] || { echo "DLC must be a different file"; exit 1; }
+fi
+case "$MGS2_TARGET" in 1|2|3) ;; *) echo "Choose macOS, iOS or Both"; exit 1;; esac
+py="$repo/.venv/bin/python"
+if [ ! -x "$py" ]; then
+    if [ -x "$work/.venv/bin/python" ]; then py="$work/.venv/bin/python"
+    elif command -v python3.14 >/dev/null 2>&1; then py="$(command -v python3.14)"
+    else echo "Python 3.14 not found."; exit 1
+    fi
+fi
+input="$work/.mactal-mgs2-input"
+mkdir -p "$input" "$work/build-mgs2"
+if [ ! -f "$input/.mactal-owned" ]; then
+    [ -z "$(ls -A "$input")" ] || { echo "Existing input folder is not managed by MacTal Gear"; exit 1; }
+    touch "$input/.mactal-owned"
+fi
+for name in MGS2-base.nsp MGS2-update.nsp MGS2-dlc.nsp; do
+    [ ! -e "$input/$name" ] || [ -L "$input/$name" ] || { echo "Refusing to overwrite an unmanaged file: $name"; exit 1; }
+    rm -f "$input/$name"
+done
+ln -s "$MGS2_BASE" "$input/MGS2-base.nsp"
+ln -s "$MGS2_UPDATE" "$input/MGS2-update.nsp"
+if [ -n "$MGS2_DLC" ]; then ln -s "$MGS2_DLC" "$input/MGS2-dlc.nsp"; fi
+# Do not use --provisional: exact-version graphics fixes live in the registered gameplay profile.
+# --program 0 packs the original Konami menu plus the MGS2 program 1.
+if [ "$MGS2_TARGET" = 1 ] || [ "$MGS2_TARGET" = 3 ]; then
+    echo "=== BUILDING MGS2 FOR MACOS (KONAMI MENU + GAME) ==="
+    "$py" scripts/build_ipa_from_nsp.py "$input" --keys "$MGS2_KEYS" --title-id 0100A4301AA0C000 --program 0 --work-dir "$work/build-mgs2" --keep-extracted --progress lines --platform mac-app --app-name "Metal Gear Solid 2" --no-prebake -o "$work/MGS2.app"
+fi
+if [ "$MGS2_TARGET" = 2 ] || [ "$MGS2_TARGET" = 3 ]; then
+    echo "=== BUILDING MGS2 FOR IOS/IPADOS (KONAMI MENU + GAME) ==="
+    "$py" scripts/build_ipa_from_nsp.py "$input" --keys "$MGS2_KEYS" --title-id 0100A4301AA0C000 --program 0 --work-dir "$work/build-mgs2" --keep-extracted --progress lines --platform ios --app-name "Metal Gear Solid 2" -o "$work/MGS2.ipa"
+fi
+echo "=== MGS2 BUILD FINISHED ==="
+"""#
+        run(arguments: ["-c", script], directory: repo, env: env,
+            activity: "Building MGS2", success: "MGS2 build complete")
+    }
+
     private func run(arguments: [String], directory: String, env: [String:String], activity: String, success: String, completion: ((Bool) -> Void)? = nil) {
         let p = Process()
         let pipe = Pipe()
@@ -516,13 +614,144 @@ struct MGS1BuilderView: View {
     }
 }
 
+
+struct MGS2BuilderView: View {
+    let onBack: () -> Void
+    @StateObject private var builder = Builder()
+    @AppStorage("mactal.mgs2.repo") private var repo = ""
+    @AppStorage("mactal.mgs2.work") private var work = NSHomeDirectory() + "/MGS2-Native"
+    @AppStorage("mactal.mgs2.keys") private var keys = ""
+    @AppStorage("mactal.mgs2.base") private var base = ""
+    @AppStorage("mactal.mgs2.update") private var update = ""
+    @AppStorage("mactal.mgs2.dlc") private var dlc = ""
+    @AppStorage("mactal.mgs2.target") private var target = "1"
+    @AppStorage("mactal.mgs2.setup") private var setupComplete = false
+    @State private var confirm = false
+    @State private var didPrompt = false
+
+    private func chooseProject() {
+        let panel = NSOpenPanel()
+        panel.title = "Select MGS2 project folder"
+        panel.prompt = "Select folder"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url {
+            let root = url.path
+            // A dedicated checkout prevents collisions with MGS1 and MGS4 source branches.
+            let destination = url.appendingPathComponent("nxnative-mgs2").path
+            builder.prepareMGS2(work: root, repo: destination) { ok in
+                if ok { work = root; repo = destination; setupComplete = true }
+            }
+        }
+    }
+
+    private func validFile(_ path: String, ext: String? = nil) -> Bool {
+        var dir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &dir), !dir.boolValue else { return false }
+        return ext == nil || URL(fileURLWithPath: path).pathExtension.lowercased() == ext
+    }
+
+    private var valid: Bool {
+        !work.isEmpty &&
+        FileManager.default.fileExists(atPath: repo + "/scripts/build_ipa_from_nsp.py") &&
+        FileManager.default.fileExists(atPath: repo + "/dm/games/0100A4301AA0C001/patches.py") &&
+        validFile(keys) && validFile(base, ext: "nsp") && validFile(update, ext: "nsp") &&
+        base != update &&
+        (dlc.isEmpty || (validFile(dlc, ext: "nsp") && dlc != base && dlc != update))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "gamecontroller.fill").font(.largeTitle)
+                Text("MGS2 Native Builder").font(.largeTitle.bold())
+                Spacer()
+                Button("Back to games") { onBack() }.disabled(builder.running)
+            }.padding(16).modifier(BuilderGlass())
+            Text("Build native macOS and iOS/iPadOS applications using your MGS2 Master Collection files.")
+                .foregroundStyle(.secondary)
+            HSplitView {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Button("Select project folder & download sources…") { chooseProject() }
+                        Button("Update repository") {
+                            builder.prepareMGS2(work: work, repo: repo) { ok in
+                                if ok { setupComplete = true }
+                            }
+                        }.disabled(repo.isEmpty || !FileManager.default.fileExists(atPath: repo + "/.git"))
+                        FileSlot(title: "Repository", hint: "MGS2 branch, set automatically", folder: true, path: $repo)
+                        FileSlot(title: "Workspace", hint: "MGS2 build outputs", folder: true, path: $work)
+                        FileSlot(title: "Production keys", hint: "Choose your prod.keys", folder: false, path: $keys)
+                        FileSlot(title: "MGS2 base game", hint: "Choose your MGS2 base NSP", folder: false, path: $base)
+                        FileSlot(title: "MGS2 update 2.1.0 (required)", hint: "Choose the MGS2 v720896 update NSP", folder: false, path: $update)
+                        FileSlot(title: "MGS2 DLC (optional)", hint: "Choose an additional DLC NSP", folder: false, path: $dlc)
+                        Picker("Target", selection: $target) {
+                            Text("macOS").tag("1")
+                            Text("iOS / iPadOS").tag("2")
+                            Text("Both").tag("3")
+                        }.pickerStyle(.segmented)
+                        Text("The original Konami collection menu (program 0) launches MGS2 (program 1). Graphics patches for MGS2 2.1.0 are selected in the built app's launcher.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text("MGS2 uses its own source branch and build cache. Other games and builder settings are unchanged.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }.padding(4).disabled(builder.running)
+                }.frame(minWidth: 340, idealWidth: 390)
+                VStack(alignment: .leading) {
+                    HStack {
+                        Label("BUILD CONSOLE", systemImage: "terminal")
+                            .font(.system(.headline, design: .monospaced))
+                            .foregroundStyle(Color(red: 0.30, green: 1.0, blue: 0.46))
+                        Spacer()
+                        Button("Copy log") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(builder.output, forType: .string)
+                        }
+                    }
+                    Console(text: builder.output)
+                        .background(Color(red: 0.015, green: 0.045, blue: 0.025).opacity(0.94), in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.green.opacity(0.35), lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    HStack {
+                        if builder.running { ProgressView().controlSize(.small) }
+                        Text(builder.status)
+                        Spacer()
+                        Button("Open workspace") {
+                            if FileManager.default.fileExists(atPath: work) {
+                                NSWorkspace.shared.open(URL(fileURLWithPath: work))
+                            }
+                        }
+                        Button("Build") { confirm = true }
+                            .keyboardShortcut(.defaultAction).disabled(!valid || builder.running)
+                    }
+                }.padding(12).modifier(BuilderGlass()).frame(minWidth: 420)
+            }
+        }
+        .padding(20).frame(minWidth: 850, minHeight: 640)
+        .background { WindowGlass().ignoresSafeArea() }
+        .onAppear {
+            if !didPrompt && (!setupComplete || !FileManager.default.fileExists(atPath: repo + "/scripts/build_ipa_from_nsp.py")) {
+                didPrompt = true
+                DispatchQueue.main.async { chooseProject() }
+            }
+        }
+        .confirmationDialog("Build MGS2 with Konami menu and gameplay program? Existing outputs may be replaced.", isPresented: $confirm, titleVisibility: .visible) {
+            Button("Start build") {
+                builder.startMGS2(repo: repo, work: work, target: target, keys: keys, base: base, update: update, dlc: dlc)
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+}
+
 struct MacTalGearHome: View {
     @State private var selected = ""
     @State private var wipGame = ""
     @State private var showingWIP = false
     private let games: [(key: String, title: String, status: String)] = [
         ("mgs1", "METAL GEAR SOLID", "macOS / iOS"),
-        ("mgs2", "METAL GEAR SOLID 2", "Working in progress"),
+        ("mgs2", "METAL GEAR SOLID 2", "macOS / iOS"),
         ("mgs3", "METAL GEAR SOLID 3", "Working in progress"),
         ("mgs4", "METAL GEAR SOLID 4", "macOS / iOS"),
         ("peacewalker", "METAL GEAR SOLID: PEACE WALKER", "Working in progress")
@@ -533,18 +762,20 @@ struct MacTalGearHome: View {
                 MGS4BuilderView(onBack: { selected = "" })
             } else if selected == "mgs1" {
                 MGS1BuilderView(onBack: { selected = "" })
+            } else if selected == "mgs2" {
+                MGS2BuilderView(onBack: { selected = "" })
             } else {
                 VStack(spacing: 18) {
                     VStack(spacing: 8) {
                         Image(systemName: "gamecontroller.fill").font(.system(size: 44))
-                        Text("MacTal Gear Builder 1.0").font(.system(size: 30, weight: .bold))
+                        Text("MacTal Gear Builder 1.1").font(.system(size: 30, weight: .bold))
                         Text("SELECT YOUR GAME").font(.system(.headline, design: .monospaced))
                             .foregroundStyle(.secondary)
                     }.frame(maxWidth: .infinity).padding(20).modifier(BuilderGlass())
                     ForEach(games.indices, id: \.self) { i in
                         let game = games[i]
                         Button {
-                            if game.key == "mgs1" || game.key == "mgs4" {
+                            if game.key == "mgs1" || game.key == "mgs2" || game.key == "mgs4" {
                                 selected = game.key
                             } else {
                                 wipGame = game.title
