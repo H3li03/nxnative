@@ -14083,6 +14083,17 @@ static int kd_draw(NvProg *pr, const p_draw *dw, const p_draw_idx *di) {
     if (left < 0) { left = 0; const char *e = getenv("DM_NVN_KEYDUMP");
         if (e && *e) { size_t n = strcspn(e, ":"); if (n > 23) n = 23; memcpy(key, e, n); key[n] = 0; const char *c = strchr(e, ':'); left = c ? atoi(c + 1) : 6; every = c && strchr(c + 1, ':') ? atoi(strchr(c + 1, ':') + 1) : 0;
             MLOG("DM_NVN_KEYDUMP: fragment shader %s, %d draws logged in detail%s ([kd] / [pass] lines)", key, left, every ? ", at most once every that many frames" : ""); } }
+    static int shadow_left = 32;
+    const char *shadow_trace = getenv("DM_MGS2_SHADOW_DRAW_TRACE");
+    if (shadow_left > 0 && shadow_trace && !strcmp(shadow_trace, "1") &&
+        !strcmp(DM_GAME_ID, "0100A4301AA0C001") && R.rt.n && R.rt.color[0] &&
+        R.rt.color[0]->serial == 32 && pr->sh[1]) {
+        --shadow_left;
+        MLOG("[MGS2-PROJECTOR] target32 frame=%llu pass=%llu vs=%s fs=%s",
+             (unsigned long long)atomic_load(&g_cur_frame), (unsigned long long)g_stat_pass,
+             pr->sh[0] ? pr->sh[0]->key : "-", pr->sh[1]->key);
+        return 1;
+    }
     if (left <= 0 || !pr->sh[1] || strncmp(pr->sh[1]->key, key, strlen(key))) return 0;
     uint64_t fr = atomic_load(&g_cur_frame);
     if (every > 0 && last != ~0ull && fr < last + (uint64_t)every) return 0;   // at most once every `every` frames: samples spread over the session, no need to guess the frame of the scene
