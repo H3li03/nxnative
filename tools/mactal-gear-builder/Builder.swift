@@ -194,9 +194,19 @@ if [ ! -f "$input/.mactal-owned" ]; then
     [ -z "$(ls -A "$input")" ] || { echo "Existing input folder is not managed by MacTal Gear"; exit 1; }
     touch "$input/.mactal-owned"
 fi
-rm -f "$input/MGS1-base.nsp" "$input/MGS1-update.nsp"
-ln -s "$MGS1_BASE" "$input/MGS1-base.nsp"
-ln -s "$MGS1_UPDATE" "$input/MGS1-update.nsp"
+stage_game_file() {
+    local src="$1" stem="$2" ext
+    ext=$(printf '%s' "${src##*.}" | tr '[:upper:]' '[:lower:]')
+    case "$ext" in nsp|nsz) ;; *) echo "Unsupported game file extension: $ext"; exit 1;; esac
+    for suffix in nsp nsz; do
+        local dest="$input/$stem.$suffix"
+        [ ! -e "$dest" ] || [ -L "$dest" ] || { echo "Refusing to overwrite unmanaged file: $dest"; exit 1; }
+        rm -f "$dest"
+    done
+    ln -s "$src" "$input/$stem.$ext"
+}
+stage_game_file "$MGS1_BASE" MGS1-base
+stage_game_file "$MGS1_UPDATE" MGS1-update
 if [ "$MGS1_TARGET" = 1 ] || [ "$MGS1_TARGET" = 3 ]; then
     echo "=== BUILDING MGS1 FOR MACOS ==="
     "$py" scripts/build_ipa_from_nsp.py "$input" --keys "$MGS1_KEYS" --title-id 0100C1301A9C2000 --work-dir "$work/build" --provisional --keep-extracted --progress lines --platform mac-app --app-name "Metal Gear Solid" --no-prebake -o "$work/MGS1.app"
@@ -284,13 +294,20 @@ if [ ! -f "$input/.mactal-owned" ]; then
     [ -z "$(ls -A "$input")" ] || { echo "Existing input folder is not managed by MacTal Gear"; exit 1; }
     touch "$input/.mactal-owned"
 fi
-for name in MGS2-base.nsp MGS2-update.nsp MGS2-dlc.nsp; do
-    [ ! -e "$input/$name" ] || [ -L "$input/$name" ] || { echo "Refusing to overwrite an unmanaged file: $name"; exit 1; }
-    rm -f "$input/$name"
-done
-ln -s "$MGS2_BASE" "$input/MGS2-base.nsp"
-ln -s "$MGS2_UPDATE" "$input/MGS2-update.nsp"
-ln -s "$MGS2_DLC" "$input/MGS2-dlc.nsp"
+stage_game_file() {
+    local src="$1" stem="$2" ext
+    ext=$(printf '%s' "${src##*.}" | tr '[:upper:]' '[:lower:]')
+    case "$ext" in nsp|nsz) ;; *) echo "Unsupported game file extension: $ext"; exit 1;; esac
+    for suffix in nsp nsz; do
+        local dest="$input/$stem.$suffix"
+        [ ! -e "$dest" ] || [ -L "$dest" ] || { echo "Refusing to overwrite unmanaged file: $dest"; exit 1; }
+        rm -f "$dest"
+    done
+    ln -s "$src" "$input/$stem.$ext"
+}
+stage_game_file "$MGS2_BASE" MGS2-base
+stage_game_file "$MGS2_UPDATE" MGS2-update
+stage_game_file "$MGS2_DLC" MGS2-dlc
 # Do not use --provisional: exact-version graphics fixes live in the registered gameplay profile.
 # --program 0 packs the original Konami menu plus the MGS2 program 1.
 if [ "$MGS2_TARGET" = 1 ] || [ "$MGS2_TARGET" = 3 ]; then
@@ -518,15 +535,20 @@ struct MGS1BuilderView: View {
     private func validFile(_ path: String, ext: String? = nil) -> Bool {
         var dir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &dir), !dir.boolValue else { return false }
-        return ext == nil || URL(fileURLWithPath: path).pathExtension.lowercased() == ext
+        let suffix = URL(fileURLWithPath: path).pathExtension.lowercased()
+        return ext == nil || suffix == ext || (ext == "nsp" && suffix == "nsz")
     }
 
-    private var valid: Bool {
-        !work.isEmpty &&
-        FileManager.default.fileExists(atPath: repo + "/scripts/build_ipa_from_nsp.py") &&
-        validFile(keys) && validFile(base, ext: "nsp") &&
-        validFile(update, ext: "nsp") && update != base
+    private var validationMessage: String? {
+        if work.isEmpty || !FileManager.default.fileExists(atPath: work) { return "Select a workspace folder." }
+        if !FileManager.default.fileExists(atPath: repo + "/scripts/build_ipa_from_nsp.py") { return "Select project folder & download sources, or choose the correct repository." }
+        if !validFile(keys) { return "Select prod.keys." }
+        if !validFile(base, ext: "nsp") { return "Select MGS1 base (NSP or NSZ)." }
+        if !validFile(update, ext: "nsp") { return "Select MGS1 update (NSP or NSZ)." }
+        if base == update { return "Select distinct game files." }
+        return nil
     }
+    private var valid: Bool { validationMessage == nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -550,8 +572,8 @@ struct MGS1BuilderView: View {
                         FileSlot(title: "Repository", hint: "MGS1 branch, set automatically", folder: true, path: $repo)
                         FileSlot(title: "Workspace", hint: "MGS1 build outputs", folder: true, path: $work)
                         FileSlot(title: "Production keys", hint: "Choose your prod.keys", folder: false, path: $keys)
-                        FileSlot(title: "MGS1 base game", hint: "Choose your MGS1 NSP", folder: false, path: $base)
-                        FileSlot(title: "MGS1 update", hint: "Choose the MGS1 update NSP", folder: false, path: $update)
+                        FileSlot(title: "MGS1 base game", hint: "Choose your MGS1 NSP or NSZ", folder: false, path: $base)
+                        FileSlot(title: "MGS1 update", hint: "Choose the MGS1 update NSP or NSZ", folder: false, path: $update)
                         Picker("Target", selection: $target) {
                             Text("macOS").tag("1")
                             Text("iOS / iPadOS").tag("2")
@@ -581,6 +603,9 @@ struct MGS1BuilderView: View {
                     HStack {
                         if builder.running { ProgressView().controlSize(.small) }
                         Text(builder.status)
+                        if !builder.running, let reason = validationMessage {
+                            Text(reason).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
                         Spacer()
                         Button("Open workspace") {
                             if FileManager.default.fileExists(atPath: work) {
@@ -646,17 +671,21 @@ struct MGS2BuilderView: View {
     private func validFile(_ path: String, ext: String? = nil) -> Bool {
         var dir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &dir), !dir.boolValue else { return false }
-        return ext == nil || URL(fileURLWithPath: path).pathExtension.lowercased() == ext
+        let suffix = URL(fileURLWithPath: path).pathExtension.lowercased()
+        return ext == nil || suffix == ext || (ext == "nsp" && suffix == "nsz")
     }
 
-    private var valid: Bool {
-        !work.isEmpty &&
-        FileManager.default.fileExists(atPath: repo + "/scripts/build_ipa_from_nsp.py") &&
-        FileManager.default.fileExists(atPath: repo + "/dm/games/0100A4301AA0C001/patches.py") &&
-        validFile(keys) && validFile(base, ext: "nsp") && validFile(update, ext: "nsp") &&
-        base != update &&
-        validFile(dlc, ext: "nsp") && dlc != base && dlc != update
+    private var validationMessage: String? {
+        if work.isEmpty || !FileManager.default.fileExists(atPath: work) { return "Select a workspace folder." }
+        if !FileManager.default.fileExists(atPath: repo + "/scripts/build_ipa_from_nsp.py") { return "Select project folder & download sources, or choose the correct repository." }
+        if !validFile(keys) { return "Select prod.keys." }
+        if !validFile(base, ext: "nsp") { return "Select MGS2 base (NSP or NSZ)." }
+        if !validFile(update, ext: "nsp") { return "Select MGS2 update (NSP or NSZ)." }
+        if !validFile(dlc, ext: "nsp") { return "Select MGS2 dlc (NSP or NSZ)." }
+        if base == update || dlc == base || dlc == update { return "Select distinct game files." }
+        return nil
     }
+    private var valid: Bool { validationMessage == nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -680,9 +709,9 @@ struct MGS2BuilderView: View {
                         FileSlot(title: "Repository", hint: "MGS2 branch, set automatically", folder: true, path: $repo)
                         FileSlot(title: "Workspace", hint: "MGS2 build outputs", folder: true, path: $work)
                         FileSlot(title: "Production keys", hint: "Choose your prod.keys", folder: false, path: $keys)
-                        FileSlot(title: "MGS2 base game", hint: "Choose your MGS2 base NSP", folder: false, path: $base)
-                        FileSlot(title: "MGS2 update 2.1.0 (required)", hint: "Choose the MGS2 v720896 update NSP", folder: false, path: $update)
-                        FileSlot(title: "MGS2 DLC", hint: "Choose the required DLC NSP", folder: false, path: $dlc)
+                        FileSlot(title: "MGS2 base game", hint: "Choose your MGS2 base NSP or NSZ", folder: false, path: $base)
+                        FileSlot(title: "MGS2 update 2.1.0 (required)", hint: "Choose the MGS2 v720896 update NSP or NSZ", folder: false, path: $update)
+                        FileSlot(title: "MGS2 DLC", hint: "Choose the required DLC NSP or NSZ", folder: false, path: $dlc)
                         Picker("Target", selection: $target) {
                             Text("macOS").tag("1")
                             Text("iOS / iPadOS").tag("2")
@@ -712,6 +741,9 @@ struct MGS2BuilderView: View {
                     HStack {
                         if builder.running { ProgressView().controlSize(.small) }
                         Text(builder.status)
+                        if !builder.running, let reason = validationMessage {
+                            Text(reason).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
                         Spacer()
                         Button("Open workspace") {
                             if FileManager.default.fileExists(atPath: work) {
