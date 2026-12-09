@@ -15312,6 +15312,89 @@ static int skip_fs_draw(NvProg *pr) {
     return 0;
 }
 static void draw(const p_draw *dw, const p_draw_idx *di) { cp_stamp start = cp_begin(); if (dw && dw->prim == DM_PRIM_MESH_TASKS) mesh_tasks_draw(dw); else draw_(dw, di); cp_end(5, start); }
+// Opt-in experiment: only the reviewed MGS2 projector draw, with the original
+// draw retained for every unsupported state or failed resource allocation.
+static int mgs2_separable_draw(NvProg *pr, const p_draw *dw, const p_draw_idx *di) {
+    static int enabled = -1;
+    if (enabled < 0) {
+        const char *e = getenv("DM_MGS2_SHADOW_SEPARABLE"), *soft = getenv("DM_MGS2_SOFT_SHADOWS");
+        enabled = e && !strcmp(e, "1") && (!soft || !strcmp(soft, "1")) && !strcmp(DM_GAME_ID, "0100A4301AA0C001");
+    }
+    if (!enabled || !pr || !pr->sh[0] || !pr->sh[1] || !dw || di || dw->ind || dw->count != 4 ||
+        dw->instances != 1 || dw->first || dw->base_instance || dw->prim != 5 ||
+        strcmp(pr->sh[0]->key, "8abce0ac5ef9622b_b") || strcmp(pr->sh[1]->key, "02d69cde00fb6953_b") ||
+        !R.has_rt || R.rt.n != 1 || !R.rt.color[0] || R.rt.color[0]->serial != 32 ||
+        S.color.blend_en || S.ds.dt || S.ds.dw || S.ds.st || S.poly.cull || S.tf_on || S.rast_discard ||
+        S.chmask.mask != 0xffffffffu || !R.has_sc || R.sc.x || R.sc.y || g_vis_counting || g_geo_program) return 0;
+    uint64_t ser; int lv, sl; rt_sub(&R.rt, 0, &ser, &lv, &sl);
+    if (lv || sl || R.rt.has_cview[0]) return 0;
+    int tid = (int)(bound_tex(1, 0) & 0xfffff);
+    os_unfair_lock_lock(&g_rmu);
+    tex_t source = tid > 0 && tid < g_ntreg && g_treg[tid].ok ? g_treg[tid].t : (tex_t){0};
+    os_unfair_lock_unlock(&g_rmu);
+    if (source.serial != 31) return 0;
+    const tex_t *target = R.rt.color[0];
+    unsigned w = target->d.width, h = target->d.height, sh = source.d.height;
+    if (!w || w != h || source.d.width != sh || (sh != h && sh != 2*h) ||
+        R.sc.w != (int)w-1 || R.sc.h != (int)h-1) return 0;
+    static id<MTLComputePipelineState> hp, vp;
+    static id<MTL4ArgumentTable> ha, va;
+    static id<MTLTexture> mid, result;
+    static int failed;
+    if (failed) return 0;
+    if (!hp) {
+        NSError *e = nil;
+        id<MTLLibrary> lib = lib_from_file([NSString stringWithFormat:@"%@/02d69cde00fb6953_separable.metallib", g_msl_dir], &e);
+        id<MTLFunction> hf = [lib newFunctionWithName:@"mgs2_shadow_horizontal"], vf = [lib newFunctionWithName:@"mgs2_shadow_vertical"];
+        if (hf && vf) { hp = dev_cps(hf, &e); vp = dev_cps(vf, &e); }
+        MTL4ArgumentTableDescriptor *ad = [MTL4ArgumentTableDescriptor new]; ad.maxTextureBindCount = 2;
+        ha = [g_dev newArgumentTableWithDescriptor:ad error:&e]; va = [g_dev newArgumentTableWithDescriptor:ad error:&e];
+        if (!hp || !vp || !ha || !va) { failed = 1; MLOG("[MGS2-SEPARABLE] pipeline unavailable; retaining Gaussian draw"); return 0; }
+    }
+    if (!mid || mid.width != w || mid.height != sh) {
+        if (mid || result) return 0; // fixed launch profile; do not retire in-flight resources here
+        MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:w height:sh mipmapped:NO];
+        d.storageMode = MTLStorageModePrivate; d.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+        mid = [g_dev newTextureWithDescriptor:d];
+        d.pixelFormat = MTLPixelFormatRGBA8Unorm; d.height = h;
+        result = [g_dev newTextureWithDescriptor:d];
+        if (!mid || !result) { failed = 1; return 0; }
+        res_add(mid); res_add(result);
+    }
+    rp_flush(); ubd_land_compute();
+    if (g_blit) { enc_b_end(g_blit); g_blit = nil; }
+    id<MTLTexture> src = tex_mtl(&source), dst = tex_mtl(target);
+    if (!src || !dst || src.pixelFormat != MTLPixelFormatRGBA8Unorm || dst.pixelFormat != MTLPixelFormatRGBA8Unorm ||
+        src.textureType != MTLTextureType2D || dst.textureType != MTLTextureType2D ||
+        src.width != sh || src.height != sh || dst.width != w || dst.height != h ||
+        src.sampleCount != 1 || dst.sampleCount != 1 || !gsb_host_ok(target, dst)) return 0;
+    if (g_blit) { enc_b_end(g_blit); g_blit = nil; }
+    res_add(src); res_add(dst); res_commit(); ser_gate();
+    id<MTL4ComputeCommandEncoder> ce = enc_c_begin(NULL);
+    [ha setTexture:src.gpuResourceID atIndex:0]; [ha setTexture:mid.gpuResourceID atIndex:1];
+    [ce setArgumentTable:ha]; [ce setComputePipelineState:hp];
+    [ce dispatchThreadgroups:MTLSizeMake((w+7)/8,(sh+7)/8,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
+    [ce barrierAfterStages:MTLStageAll beforeQueueStages:MTLStageAll visibilityOptions:resource_vis()];
+    enc_c_end(ce);
+    ce = enc_c_begin(NULL);
+    [va setTexture:mid.gpuResourceID atIndex:0]; [va setTexture:result.gpuResourceID atIndex:1];
+    [ce setArgumentTable:va]; [ce setComputePipelineState:vp];
+    [ce dispatchThreadgroups:MTLSizeMake((w+7)/8,(h+7)/8,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
+    [ce barrierAfterStages:MTLStageAll beforeQueueStages:MTLStageAll visibilityOptions:resource_vis()];
+    enc_c_end(ce);
+    ce = [g_cb computeCommandEncoder];
+    [ce barrierAfterQueueStages:MTLStageAll beforeStages:MTLStageBlit visibilityOptions:resource_vis()];
+    [ce copyFromTexture:result sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)
+             sourceSize:MTLSizeMake(w-1,h-1,1) toTexture:dst destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];
+    [ce barrierAfterStages:MTLStageBlit beforeQueueStages:MTLStageAll visibilityOptions:resource_vis()];
+    [ce endEncoding];
+    if (gsb_target(target)) gsb_store(target, dst, 0, 0, 1, NULL);
+    if (g_blit) { enc_b_end(g_blit); g_blit = nil; }
+    args_dirty_all(); g_pso_dirty = g_dss_dirty = 1; g_last_end_relaxed = 0;
+    static unsigned count; if (++count <= 3 || count % 600 == 0)
+        MLOG("[MGS2-SEPARABLE] draw %u: %ux%u -> %ux%u -> %ux%u", count, sh, sh, w, sh, w, h);
+    return 1;
+}
 static void draw_(const p_draw *dw, const p_draw_idx *di) {
     g_draw_binst = (uint32_t)(dw ? dw->base_instance : di ? di->base_instance : 0);   // c0 + 0x644 of the stages that read the driver segment (encode_args)
     if (passdump()) { NvProg *p = g_geo_program ? g_geo_program : S.prog ? prog_get(S.prog) : nil;
@@ -15366,6 +15449,7 @@ static void draw_(const p_draw *dw, const p_draw_idx *di) {
     // Xenoblade Chronicles 3 uses vertex-only work before its skinned-model draws; Metroid Prime Remastered fills its fog volume with image stores from points.
     if (S.rast_discard && (!pr->sh[0] || !pr->sh[0]->discard_fn)) { PD("Z %llu draw skipped: rasterizer discard with no vertex storage or image writes vs=%s", g_stat_pass + !g_enc, pr->sh[0] ? pr->sh[0]->key : "-"); return; }
     if (g_nubd && (g_enc || ubd_lazy()) && ubd_conflict(pr, dw, di)) { g_ubd_conflicts++; rp_end(); ubd_land(); }   // land the deferred inline updates before this draw (see ubd_conflict)
+    if (mgs2_separable_draw(pr, dw, di)) return;
     vertex_dump(pr->sh[0], dw, di);
     if (g_nlc && !g_enc) lc_take(pr);   // waiting clears: this pass's load actions, or landed before it (see lc_take)
     if (ixc_wanted(dw, di) && !ixc_find(dw, di)) ixc_run(dw, di);   // indirect quads / fans / 8-bit indices: converted on the GPU before the render pass, at their own place in the replay (see ixc_run)
