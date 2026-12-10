@@ -1,6 +1,6 @@
-# nxnative Resident Evil HD Remake and Resident Evil 0
+# nxnative MacTal Gear Builder - MGS for Mac and iOS - + profiles for Resident Evil HD and Resident Evil 0
 
-Resident Evil HD Remaster - Resident Evil 0 – Optimized nxnative Version
+MacTal Gear Builder - Metal Gear Solid 1-2-3tbc-4-PeaceWalkertbc - Resident Evil HD Remaster - Resident Evil 0 – Optimized nxnative Version
 
 I've been working on improving Resident Evil HD Remaster support in nxnative, with optimizations specifically tailored to this game.
 
